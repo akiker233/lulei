@@ -80,6 +80,9 @@ func (s *Site) validate() error {
 	if s.Name == "" || len([]rune(s.Name)) > 80 {
 		return errors.New("站点名称应为 1–80 个字符")
 	}
+	if strings.TrimSpace(s.Domain) == "" {
+		return errors.New("请在第一行填写主域名")
+	}
 	primary, err := normalizeSiteDomain(s.Domain)
 	if err != nil {
 		return err

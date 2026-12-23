@@ -278,6 +278,9 @@ func (p *panel) save(w http.ResponseWriter, r *http.Request) {
 		PreserveHost: val("preserve_host") == "on", CachePrefix: val("cache_prefix"),
 		CertificateID: val("certificate_id"),
 	}
+	if r.PostForm.Has("domains") {
+		form.Domain, form.Aliases, _ = strings.Cut(val("domains"), "\n")
+	}
 	var err error
 	form.ID, err = strconv.ParseInt(val("id"), 10, 64)
 	if err != nil || form.ID < 0 {

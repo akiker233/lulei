@@ -144,11 +144,23 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	alpha := form("Alpha", "alpha.test", originA.URL)
 	bravo := form("Bravo", "bravo.test", originB.URL)
 	bravo.Set("cache_prefix", "/assets/")
-	bravo.Set("aliases", "cdn.bravo.test, *.near.bravo.test")
+	bravo.Del("domain")
+	bravo.Set("domains", "bravo.test\r\ncdn.bravo.test\r\n*.near.bravo.test")
 	for _, values := range []url.Values{alpha, bravo} {
 		if rec := admin("/sites/save", values, true); rec.Code != http.StatusSeeOther {
 			t.Fatalf("publish %s: status %d, %s", values.Get("domain"), rec.Code, rec.Body.String())
 		}
+	}
+	edit := admin("/?edit=2", nil, true)
+	if edit.Code != http.StatusOK ||
+		!strings.Contains(edit.Body.String(), ">bravo.test\ncdn.bravo.test\n*.near.bravo.test</textarea>") {
+		t.Fatalf("site editor did not load domains in order: %d", edit.Code)
+	}
+	missingPrimary := form("Missing primary", "old-form.test", originB.URL)
+	missingPrimary.Set("domains", "\nonly-alias.test")
+	if rec := admin("/sites/save", missingPrimary, true); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "请在第一行填写主域名") {
+		t.Fatalf("missing primary domain status = %d", rec.Code)
 	}
 	client := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	request := func(host, path string, wantStatus int) (string, http.Header) {

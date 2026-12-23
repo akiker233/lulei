@@ -84,10 +84,9 @@
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="id" value="{{.Form.ID}}">
           <label>站点名称<input name="name" maxlength="80" required value="{{.Form.Name}}" placeholder="我的站点"></label>
-          <label>主域名<input name="domain" maxlength="253" required value="{{.Form.Domain}}" placeholder="site.example.com 或 *.example.com" spellcheck="false" autocapitalize="off"></label>
-          <label>其他域名
-            <textarea name="aliases" rows="2" maxlength="8192" placeholder="www.example.com&#10;*.files.example.com" spellcheck="false" autocapitalize="off" aria-describedby="aliases-hint">{{.Form.Aliases}}</textarea>
-            <span class="hint" id="aliases-hint">每行一个，或用逗号分隔。HTTPS 证书须覆盖全部域名。</span>
+          <label>站点域名
+            <textarea name="domains" rows="3" maxlength="8192" required placeholder="example.com&#10;www.example.com&#10;*.files.example.com" spellcheck="false" autocapitalize="off" aria-describedby="domains-hint">{{.Form.Domain}}{{if .Form.Aliases}}{{"\n"}}{{.Form.Aliases}}{{end}}</textarea>
+            <span class="hint" id="domains-hint">每行一个域名，第一行为主域名。HTTPS 证书须覆盖全部域名。</span>
           </label>
           <fieldset>
             <legend>内容来源（二选一）</legend>
