@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -73,7 +72,7 @@ func (p *panel) addACME(w http.ResponseWriter, r *http.Request) {
 		p.render(w, r, http.StatusBadRequest, data)
 		return
 	}
-	if err := p.acme.queue(r.Context(), order, form("token")); err != nil {
+	if err := p.acme.queue(r.Context(), order); err != nil {
 		data.Problem = err.Error()
 		p.render(w, r, http.StatusBadRequest, data)
 		return
@@ -91,23 +90,15 @@ func (p *panel) retryACME(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "任务编号无效", http.StatusBadRequest)
 		return
 	}
-	var method string
 	var last int64
-	if err := p.db.QueryRowContext(r.Context(), `SELECT method,last_attempt FROM acme_orders
-		WHERE id=? AND state='failed'`, id).Scan(&method, &last); err != nil {
+	if err := p.db.QueryRowContext(r.Context(), `SELECT last_attempt FROM acme_orders
+		WHERE id=? AND state='failed'`, id).Scan(&last); err != nil {
 		http.Error(w, "只能重试失败的证书任务", http.StatusConflict)
 		return
 	}
 	if time.Since(time.Unix(last, 0)) < time.Minute {
 		http.Error(w, "请在上次尝试一分钟后重试", http.StatusTooManyRequests)
 		return
-	}
-	token := strings.TrimSpace(r.PostForm.Get("token"))
-	if method == "cloudflare" && token != "" {
-		if err := p.acme.writeToken(id, token); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
 	}
 	result, err := p.db.ExecContext(r.Context(), `UPDATE acme_orders SET state='queued',next_attempt=?
 		WHERE id=? AND state='failed'`, time.Now().Unix(), id)

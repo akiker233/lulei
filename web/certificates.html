@@ -19,7 +19,7 @@
           <td><b>{{.Name}}</b><span class="mono">{{if eq .Method "manual"}}ACME 手动 DNS 验证{{else if .Method}}ACME 自动续期{{else}}手动导入{{end}}</span></td>
           <td>{{if .Brand}}{{.Brand}}{{else}}—{{end}}</td>
           <td><span class="mono">{{.Domains}}</span></td>
-          <td class="cert-expiry">{{.Expires}}{{if .Expired}} <span class="badge">已过期</span>{{end}}</td>
+          <td class="cert-expiry">{{panelTime .NotAfter $.Location "2006-01-02 15:04 UTC-07:00"}}{{if .Expired}} <span class="badge">已过期</span>{{end}}</td>
           <td>{{.Used}}</td>
           <td><a class="button subtle small" href="/certificates?edit={{.ID}}" aria-label="管理 {{.Name}}">管理</a></td>
         </tr>
@@ -43,7 +43,7 @@
     {{range .ACMEOrders}}
       <tr>
         <td><b>{{.Name}}</b><span class="mono">{{.DomainLabel}}</span></td>
-        <td>{{if eq .Method "cloudflare"}}Cloudflare DNS-01{{else if eq .Method "manual"}}手动 DNS-01{{else}}HTTP-01{{end}}{{if .IsTest}} · 测试 CA{{end}}</td>
+        <td>{{if eq .Method "cloudflare"}}Cloudflare DNS-01{{else if eq .Method "huaweicloud"}}华为云 DNS-01{{else if eq .Method "manual"}}手动 DNS-01{{else}}HTTP-01{{end}}{{if .IsTest}} · 测试 CA{{end}}</td>
         <td>
           {{if eq .State "queued"}}待处理{{else if eq .State "running"}}处理中{{else if eq .State "ready"}}{{if eq .Method "manual"}}已签发，续期时可能需要验证{{else}}续期已启用{{end}}{{else if eq .State "dns_pending"}}等待添加 TXT{{else}}失败，等待重试{{end}}
           {{if eq .State "dns_pending"}}
@@ -70,15 +70,15 @@
             <form class="form" action="/certificates/acme/retry" method="post">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
               <input type="hidden" name="id" value="{{.ID}}">
-              {{if eq .Method "cloudflare"}}
-              <label>替换 DNS Token（选填）<input type="password" name="token" maxlength="512" autocomplete="off"></label>
+              {{if or (eq .Method "cloudflare") (eq .Method "huaweicloud")}}
+              <a href="/settings#dns-settings">DNS 凭据设置</a>
               {{end}}
               <button class="button subtle small publish">重试</button>
             </form>
           </details>
           {{end}}
         </td>
-        <td class="compact">{{if eq .State "dns_pending"}}记录有效至<br>{{end}}{{.NextLabel}}</td>
+        <td class="compact">{{if eq .State "dns_pending"}}记录有效至<br>{{end}}{{panelUnix .Next $.Location "2006-01-02 15:04 UTC-07:00"}}</td>
         <td><a class="button subtle small" href="/certificates?edit={{.ID}}" aria-label="管理 {{.Name}}">管理</a></td>
       </tr>
     {{end}}
@@ -98,13 +98,18 @@
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     <input type="hidden" name="id" value="{{.ID}}">
     <label>证书名称<input name="name" maxlength="80" value="{{.Name}}" required></label>
-    {{if .Method}}<p class="hint">要更换域名或验证方式，请先申请新证书，再在站点设置中切换。</p>{{else}}
-    <details>
-      <summary>更换 PEM 证书</summary>
+    {{if .Method}}<p class="hint">要更换域名或验证方式，请先申请新证书，再在站点设置中切换。</p>{{end}}
+    {{if .Issued}}
+    <details {{if $.Problem}}open{{end}}>
+      <summary>{{if .Method}}查看当前 PEM 证书{{else}}查看或更换 PEM 证书{{end}}</summary>
       <div class="advanced">
-        <p class="hint">更换时请同时填写证书链和私钥。新证书须覆盖所有已关联站点。</p>
-        <label>新证书链<textarea name="chain" rows="5" spellcheck="false"></textarea></label>
-        <label>新私钥<textarea name="key" rows="4" spellcheck="false"></textarea></label>
+        {{if not .Method}}
+        <input type="hidden" name="pem_generation" value="{{.Generation}}">
+        <p class="hint">替换时请同时填写证书链和私钥。新证书须覆盖所有关联地址。</p>
+        {{end}}
+        {{if .PEMError}}<p class="hint" role="status">无法读取完整的现有 PEM 文件。</p>{{end}}
+        <label>当前证书链<textarea {{if .Method}}readonly{{else}}name="chain"{{end}} rows="5" spellcheck="false">{{.Chain}}</textarea></label>
+        <label>当前私钥<textarea {{if .Method}}readonly{{else}}name="key"{{end}} rows="4" spellcheck="false">{{.Key}}</textarea></label>
       </div>
     </details>
     {{end}}
@@ -149,11 +154,11 @@
     <label>申请域名<textarea name="domains" rows="3" required spellcheck="false" placeholder="example.com&#10;*.example.com">{{.ACMEForm.Domains}}</textarea></label>
     <label>验证方式<select name="method">
       <option value="cloudflare" {{if eq .ACMEForm.Method "cloudflare"}}selected{{end}}>Cloudflare DNS-01（支持通配符）</option>
+      <option value="huaweicloud" {{if eq .ACMEForm.Method "huaweicloud"}}selected{{end}}>华为云 DNS-01（支持通配符）</option>
       <option value="manual" {{if eq .ACMEForm.Method "manual"}}selected{{end}}>手动 DNS-01（支持通配符）</option>
       <option value="http" {{if eq .ACMEForm.Method "http"}}selected{{end}}>HTTP-01（需在公网 80 端口访问验证路径）</option>
     </select></label>
-    <label>Cloudflare DNS API Token<input type="password" name="token" maxlength="512" autocomplete="off"></label>
-    <p class="hint">只有 Cloudflare DNS-01 需要 Token，服务器已配置 Token 文件时可留空。手动 DNS-01 提交后会显示需要添加的 TXT 记录。</p>
+    <p class="hint">自动 DNS 验证使用<a href="/settings#dns-settings">设置中的 DNS 凭据</a>。手动 DNS-01 提交后会显示待添加的 TXT 记录。</p>
     <label class="acme-terms"><input type="checkbox" name="tos" required><span>同意 <a href="https://letsencrypt.org/repository/" target="_blank" rel="noopener noreferrer">Let's Encrypt 服务条款</a></span></label>
     <button class="button primary publish">提交申请</button>
   </form>

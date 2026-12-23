@@ -31,6 +31,8 @@ type panelSettingsView struct {
 	Selection, Active panelTLSSelection
 	Username          string
 	HTTPS, Pending    bool
+	Schedule          renewalSettings
+	DNS               panelDNSView
 }
 
 type queryRower interface {
@@ -148,8 +150,13 @@ func (p *panel) renderSettings(w http.ResponseWriter, r *http.Request, status in
 		view.Selection = *input
 	}
 	data := page{Settings: view, Problem: problem}
-	if r.URL.Query().Get("saved") == "1" {
+	switch r.URL.Query().Get("saved") {
+	case "1":
 		data.Message = "设置已保存。面板访问地址或证书的改动会在下次重启后生效。"
+	case "dns":
+		data.Message = "DNS 服务商设置已保存。"
+	case "renewal":
+		data.Message = "续期和时区设置已保存。"
 	}
 	p.render(w, r, status, data)
 }

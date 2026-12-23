@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"html"
 	"io"
 	"math/big"
 	"net"
@@ -318,6 +319,27 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 		}
 	}
 	certID := certs[0].ID
+	manageURL := "/certificates?edit=" + certID
+	if rec := admin(manageURL, nil, false); rec.Code != http.StatusSeeOther ||
+		strings.Contains(rec.Body.String(), "BEGIN PRIVATE KEY") {
+		t.Fatal("unauthenticated certificate editor returned private material")
+	}
+	editor := admin(manageURL, nil, true)
+	markup := html.UnescapeString(editor.Body.String())
+	if editor.Code != http.StatusOK || editor.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(markup, string(chain)) || !strings.Contains(markup, string(key)) {
+		t.Fatal("certificate editor did not return the current PEM")
+	}
+	rename := url.Values{"csrf": {token[1]}, "id": {certID}, "name": {"Renamed TLS"},
+		"chain": {strings.ReplaceAll(string(chain), "\n", "\r\n")}, "key": {strings.ReplaceAll(string(key), "\n", "\r\n")}, "pem_generation": {certs[0].Generation}}
+	if rec := admin("/certificates/update", rename, true); rec.Code != http.StatusSeeOther {
+		t.Fatalf("rename with prefilled PEM returned %d", rec.Code)
+	}
+	var storedName, generation string
+	if err := db.QueryRow("SELECT name,generation FROM certificates WHERE id=?", certID).Scan(&storedName, &generation); err != nil ||
+		storedName != "Renamed TLS" || generation != certs[0].Generation {
+		t.Fatalf("rename changed the certificate generation: %s %s (%v)", storedName, generation, err)
+	}
 	if rec := admin("/certificates", nil, true); !strings.Contains(rec.Body.String(), "签发品牌") ||
 		!strings.Contains(rec.Body.String(), "自签名") {
 		t.Fatal("certificate page did not render the issuer")

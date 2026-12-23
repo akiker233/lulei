@@ -18,6 +18,8 @@ type certificateEdit struct {
 	Issued                              bool
 	Used                                int
 	PanelUse                            bool
+	Chain, Key                          string
+	PEMError                            bool
 }
 
 func lookupCertificate(ctx context.Context, db *sql.Tx, id string) (certificateEdit, error) {
@@ -35,18 +37,25 @@ func lookupCertificate(ctx context.Context, db *sql.Tx, id string) (certificateE
 }
 
 func (p *panel) certificateEditor(w http.ResponseWriter, r *http.Request, id, name, problem string, status int) {
-	tx, err := p.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		http.Error(w, "无法读取证书", http.StatusInternalServerError)
-		return
-	}
-	c, err := lookupCertificate(r.Context(), tx, id)
-	if err == nil {
-		var hosts []string
-		hosts, err = p.panelCertificateHosts(r.Context(), tx, id)
+	c, err := func() (certificateEdit, error) {
+		p.mutate.Lock()
+		defer p.mutate.Unlock()
+		tx, err := p.db.BeginTx(r.Context(), nil)
+		if err != nil {
+			return certificateEdit{}, err
+		}
+		defer tx.Rollback()
+		c, err := lookupCertificate(r.Context(), tx, id)
+		if err != nil {
+			return c, err
+		}
+		hosts, err := p.panelCertificateHosts(r.Context(), tx, id)
 		c.PanelUse = len(hosts) != 0
-	}
-	_ = tx.Rollback()
+		if err == nil && c.Issued && p.edge != nil {
+			c.Chain, c.Key, c.PEMError = c.readPEM(p.edge.Root)
+		}
+		return c, err
+	}()
 	if err != nil {
 		certificateRequestError(w, err)
 		return
@@ -55,6 +64,17 @@ func (p *panel) certificateEditor(w http.ResponseWriter, r *http.Request, id, na
 		c.Name = name
 	}
 	p.render(w, r, status, page{CertPage: true, CertEdit: &c, Problem: problem})
+}
+
+func (c certificateEdit) readPEM(root string) (chain, key string, failed bool) {
+	dir := certificateDirectory(root, c.ID, c.Generation)
+	chainFile, chainErr := os.ReadFile(filepath.Join(dir, "fullchain.pem"))
+	keyFile, keyErr := os.ReadFile(filepath.Join(dir, "privkey.pem"))
+	return string(chainFile), string(keyFile), chainErr != nil || keyErr != nil
+}
+
+func normalizedPEM(value string) string {
+	return strings.TrimSpace(strings.ReplaceAll(value, "\r\n", "\n"))
 }
 
 func certificateRequestError(w http.ResponseWriter, err error) {
@@ -73,16 +93,8 @@ func (p *panel) updateCertificate(w http.ResponseWriter, r *http.Request) {
 		invalid("证书名称应为 1–80 个字符。")
 		return
 	}
-	var material certificateMaterial
-	replace := strings.TrimSpace(form("chain")) != "" || strings.TrimSpace(form("key")) != ""
-	if replace {
-		var err error
-		material, err = parseCertificateMaterial([]byte(form("chain")), []byte(form("key")))
-		if err != nil {
-			invalid(err.Error())
-			return
-		}
-	}
+	chain, key := normalizedPEM(form("chain")), normalizedPEM(form("key"))
+	replace := chain != "" || key != ""
 	var staged, previous string
 	err := p.change(func(ctx context.Context, tx *sql.Tx) error {
 		c, err := lookupCertificate(ctx, tx, id)
@@ -100,8 +112,19 @@ func (p *panel) updateCertificate(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if replace {
+			if r.PostForm.Has("pem_generation") && form("pem_generation") != c.Generation {
+				return errors.New("证书已更新。请重新打开编辑页面后再试。")
+			}
+			activeChain, activeKey, failed := c.readPEM(p.edge.Root)
+			replace = failed || chain != normalizedPEM(activeChain) || key != normalizedPEM(activeKey)
+		}
 		if !replace {
 			_, err := tx.ExecContext(ctx, "UPDATE certificates SET name=? WHERE id=?", name, id)
+			return err
+		}
+		material, err := parseCertificateMaterial([]byte(chain), []byte(key))
+		if err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, "SELECT domain,aliases FROM sites WHERE certificate_id=?", id)

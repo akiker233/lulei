@@ -25,7 +25,7 @@ type operationsView struct {
 	Limit                    trafficLimit
 	Alert                    alertSettings
 	AlertEnabled             bool
-	AlertTime                string
+	AlertTime                int64
 }
 
 func requestedSite(r *http.Request) int64 {

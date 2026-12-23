@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"strings"
-	"time"
 )
 
 func (p *panel) alertsPage(w http.ResponseWriter, r *http.Request) {
@@ -18,9 +17,7 @@ func (p *panel) renderAlerts(w http.ResponseWriter, r *http.Request, code int, p
 	}
 	view := &operationsView{Section: "alerts", Problem: problem, AlertEnabled: s.URL != "",
 		Alert: alertSettings{Kind: s.Kind, Status: s.Status}}
-	if s.Checked != 0 {
-		view.AlertTime = time.Unix(s.Checked, 0).Local().Format("2006-01-02 15:04:05 MST")
-	}
+	view.AlertTime = s.Checked
 	switch r.URL.Query().Get("result") {
 	case "saved":
 		view.Notice = "告警设置已保存。"

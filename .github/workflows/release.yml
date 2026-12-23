@@ -25,7 +25,7 @@ jobs:
           mkdir -p release
           for arch in amd64 arm64; do
             mkdir -p "release/$arch"
-            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags '-s -w' -o "release/$arch/lulei" .
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.buildVersion=$VERSION" -o "release/$arch/lulei" .
             printf '%s\n' "$VERSION" > "release/$arch/VERSION"
             cp deploy/lulei.service install.sh manage.sh "release/$arch/"
             asset="lulei-linux-$arch.tar.gz"

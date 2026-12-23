@@ -127,9 +127,6 @@ type securityEvent struct {
 	Active bool   `json:"-"`
 }
 
-func (e securityEvent) Date() string      { return time.Unix(e.At, 0).Format("01-02 15:04:05") }
-func (e securityEvent) UntilDate() string { return time.Unix(e.Until, 0).Format("15:04:05") }
-
 type edgeOperationsRequest struct {
 	Action string                     `json:"action"`
 	After  int64                      `json:"after,omitempty"`

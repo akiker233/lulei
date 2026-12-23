@@ -8,9 +8,9 @@
   </div>
   <form class="form ops-form" action="/settings/tls" method="post">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label>面板证书<select name="certificate_id">
+    <label>面板证书<select class="certificate-picker" name="certificate_id">
       <option value="">使用服务配置</option>
-      {{range .Certificates}}<option value="{{.ID}}" {{if eq .ID $.Settings.Selection.CertificateID}}selected{{end}}>{{.Name}} · {{.Domains}}{{if .Expired}}（已过期）{{end}}</option>{{end}}
+      {{range .Certificates}}<option value="{{.ID}}" {{if eq .ID $.Settings.Selection.CertificateID}}selected{{end}} title="{{.Name}} · {{.Domains}}">{{.PickerLabel}}{{if .Expired}}（已过期）{{end}}</option>{{end}}
     </select></label>
     <label>面板访问 IP 或域名<input name="host" value="{{.Settings.Selection.Host}}" placeholder="panel.example.com" maxlength="253" spellcheck="false" autocapitalize="off"></label>
     {{if .Settings.Active.Host}}<p class="hint">当前访问地址 {{.Settings.Active.Host}}</p>{{end}}
@@ -20,6 +20,56 @@
       <button class="button primary">保存设置</button>
       <a class="button subtle" href="/certificates">管理证书</a>
     </div>
+  </form>
+</section>
+<section class="surface ops-section" id="dns-settings">
+  <div class="section-head"><h2>DNS 服务商</h2></div>
+  <form class="form ops-form" action="/settings/dns" method="post" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="provider" value="cloudflare">
+    <h3>Cloudflare {{if .Settings.DNS.Cloudflare}}<span class="badge live">已配置</span>{{end}}</h3>
+    <label>DNS API Token<input type="password" name="cf_token" maxlength="512" autocomplete="new-password"></label>
+    <p class="hint">Token 需要目标域名所在区域的 Zone Read 和 DNS Edit 权限。</p>
+    <div class="form-actions">
+      <button class="button primary">保存 Cloudflare 设置</button>
+      {{if .Settings.DNS.CloudflareStored}}<button class="button subtle" name="action" value="clear">清除面板 Token</button>{{end}}
+    </div>
+  </form>
+  <form class="form ops-form settings-divider" action="/settings/dns" method="post" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="provider" value="huaweicloud">
+    <h3>华为云 DNS {{if .Settings.DNS.Huawei}}<span class="badge live">已配置</span>{{end}}</h3>
+    <label>区域<input name="hw_region" maxlength="40" value="{{.Settings.DNS.HuaweiRegion}}" placeholder="cn-north-4" spellcheck="false"></label>
+    <div class="grid">
+      <label>Access Key ID（AK）<input type="password" name="hw_access_key" maxlength="512" autocomplete="new-password" {{if .Settings.DNS.Huawei}}placeholder="留空沿用已保存的 AK"{{end}}></label>
+      <label>Secret Access Key（SK）<input type="password" name="hw_secret_key" maxlength="512" autocomplete="new-password" {{if .Settings.DNS.Huawei}}placeholder="留空沿用已保存的 SK"{{end}}></label>
+    </div>
+    <div class="form-actions">
+      <button class="button primary">保存华为云 DNS 设置</button>
+      {{if .Settings.DNS.Huawei}}<button class="button subtle" name="action" value="clear">清除华为云凭据</button>{{end}}
+    </div>
+  </form>
+</section>
+<section class="surface ops-section">
+  <div class="section-head"><h2>续期与时区</h2></div>
+  <form class="form ops-form" action="/settings/schedule" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>时区<input name="timezone" list="timezone-options" maxlength="100" value="{{.Settings.Schedule.TimeZone}}" placeholder="跟随服务器时区" spellcheck="false"></label>
+    <datalist id="timezone-options">
+      <option value="Asia/Shanghai"></option>
+      <option value="Asia/Hong_Kong"></option>
+      <option value="Asia/Tokyo"></option>
+      <option value="Asia/Singapore"></option>
+      <option value="Europe/London"></option>
+      <option value="America/New_York"></option>
+      <option value="UTC"></option>
+    </datalist>
+    <div class="grid">
+      <label>提前续期天数<input type="number" min="0" max="30" name="lead_days" value="{{.Settings.Schedule.LeadDays}}" required></label>
+      <label>执行时刻<input type="time" name="renew_clock" value="{{.Settings.Schedule.Clock}}"></label>
+    </div>
+    <p class="hint">天数填 0 采用自动策略。时刻按所选时区执行，留空即按证书有效期安排。接近到期时优先续期。</p>
+    <button class="button primary publish">保存续期与时区</button>
   </form>
 </section>
 <section class="surface ops-section">

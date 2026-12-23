@@ -109,10 +109,12 @@ ssh -N -L 8090:127.0.0.1:8090 user@your-vps
 
 在「证书 → 自动申请」填写名称、邮箱和域名。通配域名可选 Cloudflare DNS-01 或手动 DNS-01。若一张证书需要同时覆盖根域名和子域名，把 `example.com` 和 `*.example.com` 都填上。
 
-- **Cloudflare DNS-01** 使用仅授权到目标区域的 API Token，权限是 Zone Read 和 DNS Edit。Token 可从面板提交，或由管理员配置 `LULEI_ACME_CLOUDFLARE_TOKEN_FILE`，续期会再次使用此 Token。
+- **Cloudflare DNS-01** 在「设置 → DNS 服务商」保存仅授权到目标区域的 API Token，权限为 Zone Read 和 DNS Edit。面板 Token 优先用于新申请和续期。未配置时，旧任务仍可使用原先保存的 Token，也支持服务端的 `LULEI_ACME_CLOUDFLARE_TOKEN_FILE`。
+- **华为云 DNS-01** 在同一设置页填写区域、Access Key ID 和 Secret Access Key，申请时选择「华为云 DNS-01」。请使用有目标公有域名 DNS 权限的访问密钥。
 - **手动 DNS-01** 使用任何可添加 TXT 记录的 DNS 服务，无需 API Token。在 DNS 服务商处添加证书页显示的全部记录。若记录名相同，每个值各建一条。等待记录生效后，返回路垒点击「已添加 TXT，开始验证」。证书到续期时路垒会发起新申请，若 CA 要求再次验证，证书页会显示待添加的新记录。
 - **HTTP-01** 适用于普通域名。公网 80 端口的 `/.well-known/acme-challenge/` 必须到达路垒的 HTTP 监听器。已有其他入口占用 80 时，可以在原入口转发这一验证路径，或选择 DNS-01。
-- 签发完成后，从各站点的「HTTPS 证书」选择它。续期在证书有效期剩约三分之一时安排，最多提前 30 天。签发或重载失败时保留当前版本，并在证书页显示错误和下次尝试时间。可在失败任务中更换 Token 后重试。
+- 签发后可在站点或面板 HTTPS 中选择证书。「设置 → 续期与时区」可设置提前续期天数和执行时刻。提前天数填 0 时，沿用有效期剩约三分之一、最多提前 30 天的策略。执行时刻以配置的时区解释，安排在目标续期时间之前最接近的时刻。临近到期时尽快处理。签发失败时保留原证书，可修正设置中的凭据再重试。
+- 配置 IANA 时区（例如 `Asia/Shanghai`）后，证书、续期、安全事件和告警时间会在面板显示为该时区并标注偏移。流量账期统计继续以服务器日期为准。
 
 默认使用 Let's Encrypt 正式环境。隔离测试可配置 `LULEI_ACME_DIRECTORY` 和 `LULEI_ACME_CA_FILE`。备份自动证书时，需要保留 SQLite、`certificates` 和 `acme-private`。
 

@@ -25,7 +25,6 @@ import (
 	legocert "github.com/go-acme/lego/v4/certificate"
 	"github.com/go-acme/lego/v4/challenge/dns01"
 	"github.com/go-acme/lego/v4/lego"
-	"github.com/go-acme/lego/v4/providers/dns/cloudflare"
 	"github.com/go-acme/lego/v4/providers/http/webroot"
 	"github.com/go-acme/lego/v4/registration"
 )
@@ -47,6 +46,9 @@ func migrateACME(tx *sql.Tx) error {
 	);
 	CREATE TABLE IF NOT EXISTS acme_manual_orders (
 		id TEXT PRIMARY KEY, url TEXT NOT NULL, records TEXT NOT NULL, expires INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS acme_settings (
+		id INTEGER PRIMARY KEY CHECK(id=1), time_zone TEXT NOT NULL, lead_days INTEGER NOT NULL, renew_clock TEXT NOT NULL
 	)`)
 	return err
 }
@@ -57,7 +59,6 @@ type acmeOrder struct {
 	Records                                                       []manualDNSRecord
 }
 
-func (o acmeOrder) NextLabel() string   { return time.Unix(o.Next, 0).Local().Format("2006-01-02 15:04") }
 func (o acmeOrder) DomainLabel() string { return strings.ReplaceAll(o.Domains, "\n", ", ") }
 func (o acmeOrder) IsTest() bool        { return o.Directory != lego.LEDirectoryProduction }
 
@@ -104,7 +105,9 @@ func validateACMEOrder(order *acmeOrder) error {
 	if order.Name == "" || len([]rune(order.Name)) > 80 {
 		return errors.New("证书名称应为 1–80 个字符")
 	}
-	if order.Method != "cloudflare" && order.Method != "http" && order.Method != "manual" {
+	switch order.Method {
+	case "cloudflare", "huaweicloud", "http", "manual":
+	default:
 		return errors.New("请选择验证方式")
 	}
 	var names []string
@@ -130,24 +133,24 @@ func validateACMEOrder(order *acmeOrder) error {
 	return nil
 }
 
-func (a *acmeManager) queue(ctx context.Context, order acmeOrder, token string) error {
+func (a *acmeManager) queue(ctx context.Context, order acmeOrder) error {
 	if err := validateACMEOrder(&order); err != nil {
 		return err
 	}
-	token = strings.TrimSpace(token)
-	if order.Method == "cloudflare" && token == "" && a.tokenFile == "" {
-		return errors.New("请输入 Cloudflare DNS API Token")
-	}
-	order.ID = newCertificateID()
-	if order.Method == "cloudflare" && token != "" {
-		if err := a.writeToken(order.ID, token); err != nil {
+	switch order.Method {
+	case "cloudflare":
+		if _, err := a.readToken(""); err != nil {
 			return err
 		}
+	case "huaweicloud":
+		if _, err := a.readHuaweiDNS(); err != nil {
+			return errors.New("请先在设置中配置华为云 DNS 的 AK、SK 和区域")
+		}
 	}
+	order.ID = newCertificateID()
 	_, err := a.db.ExecContext(ctx, `INSERT INTO acme_orders(id,name,domains,email,method,directory,state,last_error,next_attempt)
 		VALUES (?,?,?,?,?,?,'queued','',?)`, order.ID, order.Name, order.Domains, order.Email, order.Method, a.directory, time.Now().Unix())
 	if err != nil {
-		_ = os.Remove(a.orderTokenPath(order.ID))
 		return err
 	}
 	a.notify()
@@ -159,28 +162,6 @@ func (a *acmeManager) notify() {
 	case a.wake <- struct{}{}:
 	default:
 	}
-}
-
-func (a *acmeManager) orderTokenPath(id string) string {
-	return filepath.Join(a.root, "acme-private", "tokens", id)
-}
-
-func (a *acmeManager) writeToken(id, token string) error {
-	if len(token) > 512 || strings.ContainsAny(token, " \t\r\n") {
-		return errors.New("DNS API Token 格式无效")
-	}
-	return writePrivateFile(a.orderTokenPath(id), []byte(token))
-}
-
-func (a *acmeManager) readToken(id string) (string, error) {
-	data, err := os.ReadFile(a.orderTokenPath(id))
-	if errors.Is(err, os.ErrNotExist) && a.tokenFile != "" {
-		data, err = os.ReadFile(a.tokenFile)
-	}
-	if err != nil || strings.TrimSpace(string(data)) == "" {
-		return "", errors.New("Cloudflare DNS API Token 无法读取")
-	}
-	return strings.TrimSpace(string(data)), nil
 }
 
 func writePrivateFile(filename string, data []byte) error {
@@ -323,9 +304,13 @@ func (a *acmeManager) issueAndPublish(ctx context.Context, order acmeOrder) erro
 	if err := writeCertificate(dir, material); err != nil {
 		return err
 	}
-	renewAt := renewalDate(material.Leaf, time.Now())
 	err = a.publish(func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO certificates(id,name,domains,expires_at,generation) VALUES (?,?,?,?,?)
+		settings, err := readRenewalSettings(ctx, tx)
+		if err != nil {
+			return err
+		}
+		renewAt := renewalDate(material.Leaf, time.Now(), settings)
+		_, err = tx.ExecContext(ctx, `INSERT INTO certificates(id,name,domains,expires_at,generation) VALUES (?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET domains=excluded.domains,expires_at=excluded.expires_at,generation=excluded.generation`,
 			order.ID, order.Name, strings.Join(material.Leaf.DNSNames, ", "), material.Leaf.NotAfter.Unix(), version)
 		if err != nil {
@@ -356,11 +341,6 @@ func (a *acmeManager) issueAndPublish(ctx context.Context, order acmeOrder) erro
 	return nil
 }
 
-func renewalDate(leaf *x509.Certificate, now time.Time) time.Time {
-	lead := min(30*24*time.Hour, leaf.NotAfter.Sub(leaf.NotBefore)/3)
-	return maxTime(leaf.NotAfter.Add(-lead), now.Add(time.Minute))
-}
-
 func maxTime(a, b time.Time) time.Time {
 	if a.After(b) {
 		return a
@@ -386,18 +366,12 @@ func (a *acmeManager) obtain(ctx context.Context, order acmeOrder, generation st
 	if err != nil {
 		return nil, err
 	}
-	var token string
-	if order.Method == "cloudflare" {
-		token, err = a.readToken(order.ID)
-		if err != nil {
-			return nil, err
-		}
-		cf := cloudflare.NewDefaultConfig()
-		cf.AuthToken = token
-		cf.BaseURL = a.dnsAPI
-		provider, err := cloudflare.NewDNSProviderConfig(cf)
-		if err != nil {
-			return nil, hideToken(err, token)
+	var tokens []string
+	if order.Method == "cloudflare" || order.Method == "huaweicloud" {
+		provider, credentials, dnsErr := a.dnsProvider(order.Method, order.ID)
+		tokens = credentials
+		if dnsErr != nil {
+			return nil, hideTokens(dnsErr, tokens...)
 		}
 		err = client.Challenge.SetDNS01Provider(provider, a.dnsOptions...)
 	} else {
@@ -408,13 +382,13 @@ func (a *acmeManager) obtain(ctx context.Context, order acmeOrder, generation st
 		err = client.Challenge.SetHTTP01Provider(provider)
 	}
 	if err != nil {
-		return nil, hideToken(err, token)
+		return nil, hideTokens(err, tokens...)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if _, err := client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true}); err != nil {
-		return nil, hideToken(err, token)
+		return nil, hideTokens(err, tokens...)
 	}
 	var resource *legocert.Resource
 	if generation == "" {
@@ -426,14 +400,7 @@ func (a *acmeManager) obtain(ctx context.Context, order acmeOrder, generation st
 		}
 		resource, err = client.Certificate.RenewWithOptions(
 			legocert.Resource{Domain: strings.Fields(order.Domains)[0], Certificate: chain}, &legocert.RenewOptions{Bundle: true})
-		return resource, hideToken(err, token)
+		return resource, hideTokens(err, tokens...)
 	}
-	return resource, hideToken(err, token)
-}
-
-func hideToken(err error, token string) error {
-	if err != nil && token != "" {
-		return errors.New(strings.ReplaceAll(err.Error(), token, "[已隐藏]"))
-	}
-	return err
+	return resource, hideTokens(err, tokens...)
 }

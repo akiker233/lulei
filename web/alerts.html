@@ -12,7 +12,7 @@
     </select></label>
     <label>Webhook 地址<input name="url" type="password" maxlength="2048" autocomplete="off"
       placeholder="{{if .Ops.AlertEnabled}}已保存，留空沿用{{else}}https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…{{end}}"></label>
-    {{if .Ops.Alert.Status}}<p class="hint">最近发送 · {{.Ops.Alert.Status}} · {{.Ops.AlertTime}}</p>{{end}}
+    {{if .Ops.Alert.Status}}<p class="hint">最近发送 · {{.Ops.Alert.Status}} · {{panelUnix .Ops.AlertTime .Location "2006-01-02 15:04:05 UTC-07:00"}}</p>{{end}}
     <div class="form-actions">
       <button class="button primary">保存设置</button>
       {{if .Ops.AlertEnabled}}

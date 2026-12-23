@@ -16,11 +16,11 @@
     <tbody>
     {{range .Ops.Events}}
       <tr>
-        <td class="compact">{{.Date}}</td>
+        <td class="compact">{{panelUnix .At $.Location "01-02 15:04:05 UTC-07:00"}}</td>
         <td><b>{{.Host}}</b><span class="mono">{{.Path}}</span></td>
         <td class="compact">{{.Client}}</td>
         <td>{{.Rule}}</td>
-        <td>{{if eq .Kind "observe"}}观察{{else if eq .Kind "traffic"}}流量超限{{else if .Active}}封禁至 {{.UntilDate}}{{else}}封禁已结束{{end}}</td>
+        <td>{{if eq .Kind "observe"}}观察{{else if eq .Kind "traffic"}}流量超限{{else if .Active}}封禁至 {{panelUnix .Until $.Location "01-02 15:04:05 UTC-07:00"}}{{else}}封禁已结束{{end}}</td>
         <td>{{if .Active}}
           <form action="/security/release" method="post">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">

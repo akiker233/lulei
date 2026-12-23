@@ -208,6 +208,9 @@ func TestACMEWildcardAndRenewal(t *testing.T) {
 			dns01.DisableAuthoritativeNssPropagationRequirement(), dns01.RecursiveNSsPropagationRequirement()}}
 	p := &panel{db: db, edge: e, acme: a}
 	a.publish = p.change
+	if err := writePrivateFile(a.dnsPath("cloudflare"), []byte("test-token")); err != nil {
+		t.Fatal(err)
+	}
 	process := func(id, state string) {
 		t.Helper()
 		if ok, err := a.processDue(ctx); !ok || err != nil {
@@ -221,11 +224,7 @@ func TestACMEWildcardAndRenewal(t *testing.T) {
 	queue := func(method, domain string) string {
 		t.Helper()
 		name := "Test " + method
-		var token string
-		if method == "cloudflare" {
-			token = "test-token"
-		}
-		if err := a.queue(ctx, acmeOrder{Name: name, Email: "test@example.org", Method: method, Domains: domain}, token); err != nil {
+		if err := a.queue(ctx, acmeOrder{Name: name, Email: "test@example.org", Method: method, Domains: domain}); err != nil {
 			t.Fatal(err)
 		}
 		var id string
@@ -334,6 +333,31 @@ func TestACMEWildcardAndRenewal(t *testing.T) {
 	manualDomain := "manual." + acmeTestZone
 	manual := queue("manual", manualDomain+"\n*."+manualDomain)
 	process(manual, "dns_pending")
+	next := func(id string) int64 {
+		t.Helper()
+		var timestamp int64
+		if err := db.QueryRow("SELECT next_attempt FROM acme_orders WHERE id=?", id).Scan(&timestamp); err != nil {
+			t.Fatal(err)
+		}
+		return timestamp
+	}
+	pendingTime := next(manual)
+	schedule := renewalSettings{TimeZone: "Asia/Shanghai", Clock: "02:30", LeadDays: 7}
+	if err := a.saveRenewalSettings(ctx, schedule); err != nil {
+		t.Fatal(err)
+	}
+	zone, err := schedule.location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{wildcard, plain} {
+		if got := time.Unix(next(id), 0).In(zone).Format("15:04"); got != schedule.Clock {
+			t.Fatalf("ready certificate renewal time = %s, want %s", got, schedule.Clock)
+		}
+	}
+	if next(manual) != pendingTime {
+		t.Fatal("saving the renewal schedule moved a pending DNS verification")
+	}
 	listed, err := listACMEOrders(ctx, db)
 	if err != nil {
 		t.Fatal(err)

@@ -99,10 +99,10 @@
             <label><input name="tls" type="checkbox" {{if .Form.TLS}}checked{{end}}>启用 HTTPS</label>
           </div>
           <label>HTTPS 证书
-            <select name="certificate_id">
+            <select class="certificate-picker" name="certificate_id">
               <option value="">使用站点目录里的证书</option>
               {{range .Certificates}}
-              <option value="{{.ID}}" {{if eq .ID $.Form.CertificateID}}selected{{end}}>{{.Name}} · {{.Domains}}{{if .Expired}}（已过期）{{end}}</option>
+              <option value="{{.ID}}" {{if eq .ID $.Form.CertificateID}}selected{{end}} title="{{.Name}} · {{.Domains}}">{{.PickerLabel}}{{if .Expired}}（已过期）{{end}}</option>
               {{end}}
             </select>
           </label>
@@ -140,5 +140,6 @@
       {{end}}
     {{end}}
   </main>
+  {{template "footer"}}
 </body>
 </html>

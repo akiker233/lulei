@@ -21,11 +21,11 @@ import (
 var certificateIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type certificate struct {
-	ID, Name, Domains, Expires, Method string
-	Generation, Brand                  string
-	Used                               int
-	Expired                            bool
-	NotAfter                           time.Time
+	ID, Name, Domains, Method string
+	Generation, Brand         string
+	Used                      int
+	Expired                   bool
+	NotAfter                  time.Time
 }
 
 func listCertificates(ctx context.Context, db *sql.DB) ([]certificate, error) {
@@ -45,13 +45,32 @@ func listCertificates(ctx context.Context, db *sql.DB) ([]certificate, error) {
 		if err := rows.Scan(&c.ID, &c.Name, &c.Domains, &expires, &c.Used, &c.Method, &c.Generation); err != nil {
 			return nil, err
 		}
-		end := time.Unix(expires, 0).UTC()
+		end := time.Unix(expires, 0)
 		c.NotAfter = end
-		c.Expires = end.Format("2006-01-02 15:04 UTC")
 		c.Expired = !end.After(now)
 		certificates = append(certificates, c)
 	}
 	return certificates, rows.Err()
+}
+
+func (c certificate) PickerLabel() string {
+	name := shortLabel(c.Name, 18)
+	first, rest, _ := strings.Cut(c.Domains, ",")
+	if first == "" {
+		return name
+	}
+	label := name + " · " + shortLabel(strings.TrimSpace(first), 24)
+	if rest != "" {
+		label += fmt.Sprintf(" 等 %d 个", strings.Count(rest, ",")+2)
+	}
+	return label
+}
+
+func shortLabel(value string, limit int) string {
+	if chars := []rune(value); len(chars) > limit {
+		return string(chars[:limit-1]) + "…"
+	}
+	return value
 }
 
 type certificateMaterial struct {

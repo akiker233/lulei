@@ -22,7 +22,13 @@ import (
 //go:embed web/*.html web/static/*
 var webFiles embed.FS
 
-var pageTemplate = template.Must(template.ParseFS(webFiles, "web/*.html"))
+var buildVersion = "开发版"
+
+var pageTemplate = template.Must(template.New("panel").Funcs(template.FuncMap{
+	"panelTime": formatPanelTime,
+	"panelUnix": formatPanelUnix,
+	"version":   func() string { return buildVersion },
+}).ParseFS(webFiles, "web/*.html"))
 
 type panel struct {
 	db       *sql.DB
@@ -42,6 +48,7 @@ type panel struct {
 type page struct {
 	Ops                          *operationsView
 	Settings                     *panelSettingsView
+	Location                     *time.Location
 	ACMEOrders                   []acmeOrder
 	ACMEForm                     acmeOrder
 	ShowACME                     bool
@@ -96,6 +103,8 @@ func newPanel(db *sql.DB, edge *edge, password string, config *panelRuntime, ops
 	mux.HandleFunc("POST /alerts/test", p.testAlert)
 	mux.HandleFunc("GET /settings", p.settingsPage)
 	mux.HandleFunc("POST /settings/tls", p.savePanelTLS)
+	mux.HandleFunc("POST /settings/dns", p.saveDNSSettings)
+	mux.HandleFunc("POST /settings/schedule", p.saveACMESchedule)
 	origin := http.NewCrossOriginProtection()
 	publicHost := config.active.Host
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +187,20 @@ func (p *panel) serve(w http.ResponseWriter, r *http.Request, status int, form S
 
 func (p *panel) render(w http.ResponseWriter, r *http.Request, status int, data page) {
 	data.CSRF = p.csrf
+	settings, err := readRenewalSettings(r.Context(), p.db)
+	if err != nil {
+		http.Error(w, "无法读取续期与时区设置", http.StatusInternalServerError)
+		return
+	}
+	data.Location, err = settings.location()
+	if err != nil {
+		http.Error(w, "无法加载面板时区", http.StatusInternalServerError)
+		return
+	}
+	if data.Settings != nil {
+		data.Settings.Schedule = settings
+		data.Settings.DNS = p.dnsSettings()
+	}
 	if data.CertPage || data.ShowSite || data.Settings != nil {
 		var err error
 		data.Certificates, err = listCertificates(r.Context(), p.db)

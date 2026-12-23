@@ -265,6 +265,13 @@ func (a *alerts) dispatch(ctx context.Context, now time.Time) error {
 }
 
 func (a *alerts) pending(ctx context.Context, now time.Time) ([]alertMessage, error) {
+	location := time.Local
+	if settings, err := readRenewalSettings(ctx, a.db); err == nil {
+		if selected, err := settings.location(); err == nil {
+			location = selected
+		}
+	}
+	displayNow := now.In(location)
 	orders, err := listACMEOrders(ctx, a.db)
 	if err != nil {
 		return nil, err
@@ -289,7 +296,7 @@ func (a *alerts) pending(ctx context.Context, now time.Time) ([]alertMessage, er
 		return nil, err
 	}
 	for _, c := range certs {
-		items = addExpiryAlert(items, now, c.ID, c.Name+" · "+c.Domains, c.NotAfter)
+		items = addExpiryAlert(items, displayNow, c.ID, c.Name+" · "+c.Domains, c.NotAfter)
 	}
 	siteNames := make(map[int64]string)
 	for _, s := range sites {
@@ -307,7 +314,7 @@ func (a *alerts) pending(ctx context.Context, now time.Time) ([]alertMessage, er
 		}
 		if block, _ := pem.Decode(data); block != nil {
 			if cert, err := x509.ParseCertificate(block.Bytes); err == nil {
-				items = addExpiryAlert(items, now, s.Domain, s.Domain, cert.NotAfter)
+				items = addExpiryAlert(items, displayNow, s.Domain, s.Domain, cert.NotAfter)
 			}
 		}
 	}
@@ -350,7 +357,7 @@ func addExpiryAlert(items []alertMessage, now time.Time, id, label string, end t
 			title = "证书已到期"
 		}
 		return append(items, alertMessage{fmt.Sprintf("expiry:%s:%d:%d", id, end.Unix(), days), "certificate_expiry", title,
-			label + "\n到期时间 " + end.Local().Format("2006-01-02 15:04 MST")})
+			label + "\n到期时间 " + end.In(now.Location()).Format("2006-01-02 15:04 UTC-07:00")})
 	}
 	return items
 }
