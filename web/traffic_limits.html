@@ -18,7 +18,7 @@
     <thead><tr><th>路径前缀</th><th>每 IP（MB）</th><th>所有 IP 合计（MB）</th><th>窗口（分钟）</th><th>操作</th></tr></thead>
     <tbody>{{range .Ops.Limits}}<tr>
       <td class="mono">{{.Path}}</td><td>{{if .PerIP}}{{.PerIPMB}}{{else}}—{{end}}</td><td>{{if .Shared}}{{.SharedMB}}{{else}}—{{end}}</td><td>{{.Minutes}}</td>
-      <td><a class="edit" href="/traffic/limits?site={{.Site}}&amp;edit={{.ID}}">编辑</a></td>
+      <td><a class="button subtle small" href="/traffic/limits?site={{.Site}}&amp;edit={{.ID}}" aria-label="编辑 {{.Path}} 的流量防刷规则">编辑</a></td>
     </tr>{{end}}</tbody>
   </table></div>
   {{end}}
@@ -44,7 +44,7 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <input type="hidden" name="site" value="{{.Ops.Site}}">
     <input type="hidden" name="id" value="{{.Ops.Limit.ID}}">
-    <a class="edit" href="/traffic/limits?site={{.Ops.Site}}">返回添加</a>
+    <a class="button subtle" href="/traffic/limits?site={{.Ops.Site}}">返回添加</a>
     <button class="button danger">删除规则</button>
   </form>
   {{end}}

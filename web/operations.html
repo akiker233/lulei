@@ -25,7 +25,7 @@
           <form action="/security/release" method="post">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
             <input type="hidden" name="id" value="{{.ID}}">
-            <button class="button subtle">解封</button>
+            <button class="button subtle small">解封</button>
           </form>
         {{end}}</td>
       </tr>
@@ -54,7 +54,7 @@
         <td>{{if eq .Mode "observe"}}观察{{else}}拦截{{end}}</td>
         <td>{{.Maximum}} 次 / {{.Window}} 秒</td>
         <td>{{if eq .Mode "block"}}{{.Ban}} 秒{{else}}—{{end}}</td>
-        <td><a class="edit" href="/protection?site={{.Site}}&amp;edit={{.ID}}">编辑</a></td>
+        <td><a class="button subtle small" href="/protection?site={{.Site}}&amp;edit={{.ID}}" aria-label="编辑 {{.Path}} 的防护规则">编辑</a></td>
       </tr>
     {{end}}</tbody>
   </table></div>
@@ -88,7 +88,7 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <input type="hidden" name="id" value="{{.Ops.Rule.ID}}">
     <input type="hidden" name="site" value="{{.Ops.Site}}">
-    <a href="/protection?site={{.Ops.Site}}" class="edit">返回添加</a>
+    <a href="/protection?site={{.Ops.Site}}" class="button subtle">返回添加</a>
     <button class="button danger">删除规则</button>
   </form>
   {{end}}

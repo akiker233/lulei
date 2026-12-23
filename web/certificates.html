@@ -20,7 +20,7 @@
           <td><span class="mono">{{.Domains}}</span></td>
           <td class="cert-expiry">{{.Expires}}{{if .Expired}} <span class="badge">已过期</span>{{end}}</td>
           <td>{{.Used}}</td>
-          <td><a class="edit" href="/certificates?edit={{.ID}}">管理</a></td>
+          <td><a class="button subtle small" href="/certificates?edit={{.ID}}" aria-label="管理 {{.Name}}">管理</a></td>
         </tr>
       {{end}}
       </tbody>
@@ -58,7 +58,7 @@
             <form action="/certificates/acme/confirm-dns" method="post">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
               <input type="hidden" name="id" value="{{.ID}}">
-              <button class="button primary">已添加 TXT，开始验证</button>
+              <button class="button primary small">已添加 TXT，开始验证</button>
             </form>
           </div>
           {{end}}
@@ -72,13 +72,13 @@
               {{if eq .Method "cloudflare"}}
               <label>替换 DNS Token（选填）<input type="password" name="token" maxlength="512" autocomplete="off"></label>
               {{end}}
-              <button class="button subtle publish">重试</button>
+              <button class="button subtle small publish">重试</button>
             </form>
           </details>
           {{end}}
         </td>
         <td class="compact">{{if eq .State "dns_pending"}}记录有效至<br>{{end}}{{.NextLabel}}</td>
-        <td><a class="edit" href="/certificates?edit={{.ID}}">管理</a></td>
+        <td><a class="button subtle small" href="/certificates?edit={{.ID}}" aria-label="管理 {{.Name}}">管理</a></td>
       </tr>
     {{end}}
     </tbody>
@@ -89,7 +89,7 @@
 <dialog class="surface editor" aria-labelledby="manage-cert-title" data-return="/certificates">
   <div class="section-head">
     <h2 id="manage-cert-title">管理证书</h2>
-    <a class="close-dialog" href="/certificates" aria-label="关闭证书管理">×</a>
+    <a class="button subtle close-dialog" href="/certificates" aria-label="关闭证书管理">×</a>
   </div>
   {{if $.Problem}}<div class="notice error dialog-error" role="alert">{{$.Problem}}</div>{{end}}
   {{if eq .State "running"}}<p class="hint">证书正在签发，完成后可编辑或删除。</p>{{else}}
@@ -100,9 +100,11 @@
     {{if .Method}}<p class="hint">要更换域名或验证方式，请先申请新证书，再在站点设置中切换。</p>{{else}}
     <details>
       <summary>更换 PEM 证书</summary>
-      <p class="hint">更换时请同时填写证书链和私钥。新证书须覆盖所有已关联站点。</p>
-      <label>新证书链<textarea name="chain" rows="5" spellcheck="false"></textarea></label>
-      <label>新私钥<textarea name="key" rows="4" spellcheck="false"></textarea></label>
+      <div class="advanced">
+        <p class="hint">更换时请同时填写证书链和私钥。新证书须覆盖所有已关联站点。</p>
+        <label>新证书链<textarea name="chain" rows="5" spellcheck="false"></textarea></label>
+        <label>新私钥<textarea name="key" rows="4" spellcheck="false"></textarea></label>
+      </div>
     </details>
     {{end}}
     <button class="button primary publish">保存修改</button>
@@ -112,7 +114,7 @@
   <form class="form" action="/certificates/export" method="post">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     <input type="hidden" name="id" value="{{.ID}}">
-    <div class="cert-actions">
+    <div class="form-actions">
       <button class="button subtle" name="format" value="chain">下载证书链</button>
       <button class="button subtle" name="format" value="bundle">下载 ZIP（含私钥）</button>
     </div>
@@ -133,7 +135,7 @@
 <dialog class="surface editor" aria-labelledby="acme-editor-title" data-return="/certificates">
   <div class="section-head">
     <h2 id="acme-editor-title">自动申请证书</h2>
-    <a class="close-dialog" href="/certificates" aria-label="关闭证书表单">×</a>
+    <a class="button subtle close-dialog" href="/certificates" aria-label="关闭证书表单">×</a>
   </div>
   {{if .Problem}}<div class="notice error dialog-error" role="alert">{{.Problem}}</div>{{end}}
   <form class="form" action="/certificates/acme" method="post" autocomplete="off">
@@ -157,7 +159,7 @@
 <dialog class="surface editor" aria-labelledby="cert-editor-title" data-return="/certificates">
   <div class="section-head">
     <h2 id="cert-editor-title">添加证书</h2>
-    <a class="close-dialog" href="/certificates" aria-label="关闭证书表单">×</a>
+    <a class="button subtle close-dialog" href="/certificates" aria-label="关闭证书表单">×</a>
   </div>
   {{if .Problem}}<div class="notice error dialog-error" role="alert">{{.Problem}}</div>{{end}}
   <form class="form" action="/certificates/add" method="post" autocomplete="off">

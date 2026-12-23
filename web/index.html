@@ -23,7 +23,7 @@
       </nav>
       <form class="signout" action="/logout" method="post">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button class="button" type="submit">退出登录</button>
+        <button class="button subtle small" type="submit">退出登录</button>
       </form>
     </div>
   </header>
@@ -54,7 +54,7 @@
                 <td><b>{{.Name}}</b><span class="mono">{{.Domain}}</span></td>
                 <td><span class="mono endpoint">{{if .StaticRoot}}{{.StaticRoot}}{{else}}{{.Origin}}{{end}}</span></td>
                 <td>{{if .Enabled}}<span class="badge live">启用</span>{{else}}<span class="badge">暂停</span>{{end}}</td>
-                <td><a class="edit" href="/?edit={{.ID}}" aria-label="编辑 {{.Name}}">编辑</a></td>
+                <td><a class="button subtle small" href="/?edit={{.ID}}" aria-label="编辑 {{.Name}}">编辑</a></td>
               </tr>
             {{end}}
             </tbody>
@@ -74,7 +74,7 @@
       <dialog class="surface editor" id="site-form" aria-labelledby="editor-title" data-return="/">
         <div class="section-head">
           <h2 id="editor-title">{{if .Form.ID}}编辑站点{{else}}添加站点{{end}}</h2>
-          <a class="close-dialog" href="/" aria-label="关闭站点表单">×</a>
+          <a class="button subtle close-dialog" href="/" aria-label="关闭站点表单">×</a>
         </div>
         {{if .Problem}}<div class="notice error dialog-error" role="alert">{{.Problem}}</div>{{end}}
         <form class="form" action="/sites/save" method="post">
