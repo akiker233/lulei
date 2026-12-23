@@ -138,4 +138,4 @@ install -m0755 "$tmp/install.sh" "$support/install.sh"
 install -m0644 "$tmp/VERSION" "$support/VERSION"
 install -m0755 "$tmp/manage.sh" "$ctl"
 changed=0
-printf '路垒 %s 已安装。管理命令: sudo luleictl help\n' "$installed_version"
+printf '路垒 %s 已安装。运行 sudo lulei 打开管理菜单。\n' "$installed_version"

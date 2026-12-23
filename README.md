@@ -6,7 +6,7 @@
 
 ## 第一版功能
 
-- 在同一个后台新增、编辑、暂停和删除站点。域名支持完整域名或一级通配域名。内容来自 HTTP(S) 源站或 VPS 的本地静态目录。
+- 在同一个后台新增、编辑、暂停和删除站点。每个站点可绑定多个完整域名或一级通配域名。内容来自 HTTP(S) 源站或 VPS 的本地静态目录。
 - 按“站点 + 客户端 IP”统计请求，超过阈值后自动临时封禁。封禁期间响应 HTTP 429 和 `Retry-After`，到期自动解除。改变请求头里的 IP 不会重置计数。同一 IP 在其他站点有独立计数。
 - 可开启每 IP 并发限制、单请求下载限速和公开目录缓存。缓存默认关闭，所有站点共享 1 GB 目标上限。带 Cookie、Authorization、Range 或 Upgrade 的请求跳过缓存。站点停用时缓存文件会按正常回收策略清理。
 - 支持本地 PEM 证书、HTTP 到 HTTPS 跳转、源站 HTTPS 验证及 WebSocket 转发。HTTP-01 验证目录可给外部 ACME 客户端使用。
@@ -38,9 +38,14 @@ sudo bash install.sh
 
 初次安装会把随机管理密码写入 `/etc/lulei.env`。用户名为 `admin`，默认可通过 SSH 转发访问管理端口 8090。
 
+运行 `sudo lulei` 或 `sudo luleictl` 打开管理菜单，支持查看状态、启停、更新、卸载以及修改登录账号和密码。修改登录信息会重启正在运行的服务。原有命令也可直接调用。
+
 ```sh
+sudo lulei
 sudo luleictl status
 sudo luleictl logs -f
+sudo luleictl username
+sudo luleictl password
 sudo luleictl restart
 sudo luleictl update
 sudo luleictl update --version v0.1.0
@@ -59,6 +64,10 @@ sudo luleictl uninstall
 go build -trimpath -o lulei .
 sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin lulei
 sudo install -m 0755 lulei /usr/local/bin/lulei
+sudo install -m 0755 manage.sh /usr/local/bin/luleictl
+sudo install -d -m 0755 /usr/local/lib/lulei
+sudo install -m 0755 install.sh /usr/local/lib/lulei/install.sh
+(git describe --tags --always 2>/dev/null || printf 'source\n') | sudo tee /usr/local/lib/lulei/VERSION
 sudo install -m 0644 deploy/lulei.service /etc/systemd/system/lulei.service
 sudo test -e /etc/lulei.env || sudo install -m 0600 /dev/null /etc/lulei.env
 sudoedit /etc/lulei.env
@@ -78,11 +87,11 @@ sudo journalctl -u lulei -n 40 --no-pager
 ssh -N -L 8090:127.0.0.1:8090 user@your-vps
 ```
 
-点击「添加站点」，填入公开域名和源站地址，然后把域名的 A 记录指向 VPS。源站地址可以是本机其他端口，也可以是远端地址。若源站依赖原域名识别站点，勾选「保留访问域名回源」。域名只采用 ASCII 写法，国际化域名填其 Punycode。
+点击「添加站点」，填入主域名和源站地址，再把要访问的域名解析到 VPS。源站地址可以是本机其他端口，也可以是远端地址。若源站依赖原域名识别站点，勾选「保留访问域名回源」。域名只采用 ASCII 写法，国际化域名填其 Punycode。
 
 ### 通配域名和静态文件
 
-- 填 `*.example.com` 可以接住 `blog.example.com` 或 `img.example.com`。根域名 `example.com` 和更深的 `a.b.example.com` 分别需要对应的站点规则。同一监听端口上，完整域名优先于通配规则。通配站点的子域名共用该站点的封禁计数，缓存按实际访问域名区分。
+- 在「其他域名」按行或逗号继续添加域名，每个站点最多 32 个。填 `*.example.com` 可以接住 `blog.example.com` 或 `img.example.com`。根域名 `example.com` 和更深的 `a.b.example.com` 可单独添加。完整域名优先于通配规则。同站域名共用该站点的防护和流量设置，缓存按实际访问域名区分。
 - 直接提供本地静态文件时，清空 HTTP(S) 源站地址，在「静态文件目录」填部署产物目录，例如 `/var/www/my-site`。服务自动查找 `index.html`，隐藏路径和符号链接不对外提供。静态文件本身就在节点上，可以清空代理缓存路径。
 - Linux 默认允许发布 `/srv/www` 和 `/var/www` 下的目录。使用其他目录时，将允许发布的路径写入 `LULEI_STATIC_ROOTS`，并赋予 `lulei` 用户读取权限。请指向公开静态产物，避免把项目源码、证书或环境文件放进去。
 
@@ -90,7 +99,11 @@ ssh -N -L 8090:127.0.0.1:8090 user@your-vps
 
 在面板打开「证书 → 导入 PEM」，粘贴 PEM 证书链与私钥。编辑各个站点，勾选「启用 HTTPS」，在「HTTPS 证书」中选用这份证书。通配证书和多域名证书可以跨站点共用，保存时会校验覆盖域名。
 
-在「证书 → 管理」中，可以重命名、下载证书链或导出含私钥的 ZIP。手动导入的证书可以原位更换 PEM，保存时会校验所有关联站点的域名。ACME 证书可重命名。若要更换域名或验证方式，请先申请新证书，并为关联站点切换证书。删除前要解除所有站点关联，删除 ACME 证书会停止对应的续期任务。
+证书列表会显示从证书读取的签发机构名称，并标注自签名证书。在「证书 → 管理」中，可以重命名、下载证书链或导出含私钥的 ZIP。替换手动导入的 PEM 时会校验关联站点和管理面板的访问地址。ACME 证书可重命名。若要更换域名或验证方式，请先申请新证书，再切换关联配置。删除 ACME 证书会停止对应的续期任务。
+
+### 管理面板证书
+
+在「设置 → 管理面板 HTTPS」选择证书并填写访问地址，保存后运行 `sudo lulei restart` 生效。证书须覆盖填写的域名或 IP。选择已托管的 ACME 证书后，管理面板会随签发或续期加载新证书。选择「使用服务配置」可恢复从服务环境变量读取证书和访问地址。
 
 #### 自动申请与续期
 
@@ -112,6 +125,7 @@ ssh -N -L 8090:127.0.0.1:8090 user@your-vps
 | 变量 | 默认值或作用 |
 | --- | --- |
 | `LULEI_ADMIN_PASSWORD` | 必填，至少 16 个字符 |
+| `LULEI_ADMIN_USERNAME` | 管理员账号，默认为 `admin` |
 | `LULEI_OPENRESTY` | `openresty`，服务文件使用 `/usr/bin/openresty` |
 | `LULEI_DATA` | 直接运行时为 `./data`，系统服务为 `/var/lib/lulei` |
 | `LULEI_HTTP_PORT` / `LULEI_HTTPS_PORT` | `80` / `443` |

@@ -17,6 +17,7 @@ type certificateEdit struct {
 	ID, Name, Method, Generation, State string
 	Issued                              bool
 	Used                                int
+	PanelUse                            bool
 }
 
 func lookupCertificate(ctx context.Context, db *sql.Tx, id string) (certificateEdit, error) {
@@ -40,6 +41,11 @@ func (p *panel) certificateEditor(w http.ResponseWriter, r *http.Request, id, na
 		return
 	}
 	c, err := lookupCertificate(r.Context(), tx, id)
+	if err == nil {
+		var hosts []string
+		hosts, err = p.panelCertificateHosts(r.Context(), tx, id)
+		c.PanelUse = len(hosts) != 0
+	}
 	_ = tx.Rollback()
 	if err != nil {
 		certificateRequestError(w, err)
@@ -98,23 +104,34 @@ func (p *panel) updateCertificate(w http.ResponseWriter, r *http.Request) {
 			_, err := tx.ExecContext(ctx, "UPDATE certificates SET name=? WHERE id=?", name, id)
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT domain FROM sites WHERE certificate_id=?", id)
+		rows, err := tx.QueryContext(ctx, "SELECT domain,aliases FROM sites WHERE certificate_id=?", id)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var domain string
-			if err := rows.Scan(&domain); err != nil {
+			var site Site
+			if err := rows.Scan(&site.Domain, &site.Aliases); err != nil {
 				_ = rows.Close()
 				return err
 			}
-			if !certificateCovers(material.Leaf, domain) {
-				_ = rows.Close()
-				return fmt.Errorf("新证书未覆盖已关联站点 %s。", domain)
+			for _, domain := range site.domains() {
+				if !certificateCovers(material.Leaf, domain) {
+					_ = rows.Close()
+					return fmt.Errorf("新证书未覆盖已关联站点域名 %s。", domain)
+				}
 			}
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
+		}
+		hosts, err := p.panelCertificateHosts(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		for _, host := range hosts {
+			if material.Leaf.VerifyHostname(host) != nil {
+				return fmt.Errorf("新证书未覆盖面板访问地址 %s。", host)
+			}
 		}
 		generation := newCertificateID()
 		target := certificateDirectory(p.edge.Root, id, generation)
@@ -123,7 +140,7 @@ func (p *panel) updateCertificate(w http.ResponseWriter, r *http.Request) {
 		}
 		staged, previous = target, certificateDirectory(p.edge.Root, id, c.Generation)
 		_, err = tx.ExecContext(ctx, "UPDATE certificates SET name=?,domains=?,expires_at=?,generation=? WHERE id=?",
-			name, strings.Join(material.Leaf.DNSNames, ", "), material.Leaf.NotAfter.Unix(), generation, id)
+			name, certificateNames(material.Leaf), material.Leaf.NotAfter.Unix(), generation, id)
 		return err
 	})
 	if err != nil {
@@ -153,6 +170,11 @@ func (p *panel) exportCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := lookupCertificate(r.Context(), tx, id)
+	if err == nil {
+		var hosts []string
+		hosts, err = p.panelCertificateHosts(r.Context(), tx, id)
+		c.PanelUse = len(hosts) != 0
+	}
 	_ = tx.Rollback()
 	if err != nil || !c.Issued {
 		if err == nil {
@@ -222,6 +244,13 @@ func (p *panel) deleteCertificate(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.State == "running" {
 			return errors.New("证书正在签发，请稍后再删除。")
+		}
+		hosts, err := p.panelCertificateHosts(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if len(hosts) != 0 {
+			return errors.New("管理面板正在使用此证书或已选择它，请先更换面板证书并重启服务。")
 		}
 		managed = c.Method != ""
 		for _, table := range []string{"acme_manual_orders", "acme_orders", "certificates"} {

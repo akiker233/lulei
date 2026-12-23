@@ -87,7 +87,8 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	})
 	const password = "local-test-password"
 	ops := &operations{db: db, edge: e}
-	panel := newPanel(db, e, password, "", ops, nil)
+	runtime := &panelRuntime{username: "operator"}
+	panel := newPanel(db, e, password, runtime, ops, nil)
 	var cookie *http.Cookie
 	admin := func(path string, form url.Values, authenticated bool) *httptest.ResponseRecorder {
 		t.Helper()
@@ -112,7 +113,10 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	if rec := admin("/login", url.Values{"username": {"admin"}, "password": {"incorrect"}}, false); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("incorrect login status = %d", rec.Code)
 	}
-	signIn := admin("/login", url.Values{"username": {"admin"}, "password": {password}}, false)
+	if rec := admin("/login", url.Values{"username": {"admin"}, "password": {password}}, false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("old admin account still logs in: %d", rec.Code)
+	}
+	signIn := admin("/login", url.Values{"username": {"operator"}, "password": {password}}, false)
 	cookies := signIn.Result().Cookies()
 	if signIn.Code != http.StatusSeeOther || len(cookies) != 1 ||
 		!cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
@@ -140,6 +144,7 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	alpha := form("Alpha", "alpha.test", originA.URL)
 	bravo := form("Bravo", "bravo.test", originB.URL)
 	bravo.Set("cache_prefix", "/assets/")
+	bravo.Set("aliases", "cdn.bravo.test, *.near.bravo.test")
 	for _, values := range []url.Values{alpha, bravo} {
 		if rec := admin("/sites/save", values, true); rec.Code != http.StatusSeeOther {
 			t.Fatalf("publish %s: status %d, %s", values.Get("domain"), rec.Code, rec.Body.String())
@@ -168,6 +173,13 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	request("unknown.test", "/", http.StatusNotFound)
 	if got, _ := request("bravo.test", "/", http.StatusOK); got != "bravo" {
 		t.Fatalf("unexpected Bravo origin response: %q", got)
+	}
+	request("cdn.bravo.test", "/", http.StatusOK)
+	request("one.near.bravo.test", "/", http.StatusOK)
+	request("deep.one.near.bravo.test", "/", http.StatusNotFound)
+	if rec := admin("/sites/save", form("Conflict", "cdn.bravo.test", originB.URL), true); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "cdn.bravo.test 已由站点 Bravo 使用") {
+		t.Fatalf("duplicate alias status = %d: %s", rec.Code, rec.Body.String())
 	}
 	request("bravo.test", "/assets/demo", http.StatusOK)
 	if _, headers := request("bravo.test", "/assets/demo", http.StatusOK); headers.Get("X-Cache-Status") != "HIT" {
@@ -202,7 +214,7 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	request("bravo.test", "/", http.StatusOK)
 
 	// Publish a valid certificate, confirm redirect, and exercise proxying over TLS.
-	trust := writeTestCert(t, e.Root, "bravo.test")
+	trust := writeTestCert(t, e.Root, "bravo.test", "cdn.bravo.test", "*.near.bravo.test")
 	bravo.Set("id", "2")
 	bravo.Set("tls", "on")
 	if rec := admin("/sites/save", bravo, true); rec.Code != http.StatusSeeOther {
@@ -227,6 +239,17 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	_ = resp.Body.Close()
 	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "bravo" {
 		t.Fatalf("unexpected TLS response: %d %q (%v)", resp.StatusCode, body, err)
+	}
+
+	for _, alias := range []string{"cdn.bravo.test", "one.near.bravo.test"} {
+		response, err := secure.Get("https://" + alias + ":" + strconv.Itoa(e.TLSPort) + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("TLS alias %s: %d", alias, response.StatusCode)
+		}
 	}
 
 	sharedTrust := writeTestCert(t, e.Root, "*.shared.test")
@@ -283,6 +306,41 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 		}
 	}
 	certID := certs[0].ID
+	if rec := admin("/certificates", nil, true); !strings.Contains(rec.Body.String(), "签发品牌") ||
+		!strings.Contains(rec.Body.String(), "自签名") {
+		t.Fatal("certificate page did not render the issuer")
+	}
+	panelChoice := url.Values{"csrf": {token[1]}, "certificate_id": {certID}, "host": {"other.test"}}
+	if rec := admin("/settings/tls", panelChoice, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("panel accepted a certificate that does not cover its host: %d", rec.Code)
+	}
+	panelChoice.Set("host", "one.shared.test")
+	if rec := admin("/settings/tls", panelChoice, true); rec.Code != http.StatusSeeOther {
+		t.Fatalf("setting the panel certificate returned %d: %s", rec.Code, rec.Body.String())
+	}
+	configured := &panelRuntime{public: true}
+	tlsConfig, err := configured.startTLS(context.Background(), db, e.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	server.TLS = tlsConfig
+	server.StartTLS()
+	defer server.Close()
+	probePanel := func(pool *x509.CertPool) {
+		t.Helper()
+		client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
+			TLSClientConfig: &tls.Config{ServerName: "one.shared.test", RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+		resp, err := client.Get(server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("selected panel certificate HTTP response: %d", resp.StatusCode)
+		}
+	}
+	probePanel(sharedTrust)
 	wantExport := url.Values{"csrf": {token[1]}, "id": {certID}, "format": {"bundle"}}
 	if rec := admin("/certificates/export", wantExport, false); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("private key export without authentication: %d", rec.Code)
@@ -319,6 +377,7 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	if rec := admin("/certificates/update", update, true); rec.Code != http.StatusSeeOther {
 		t.Fatalf("replace shared certificate: %d %s", rec.Code, rec.Body.String())
 	}
+	probePanel(replacement)
 	sharedClient.Transport.(*http.Transport).TLSClientConfig.RootCAs = replacement
 	for _, domain := range []string{"one.shared.test", "two.shared.test"} {
 		response, err := sharedClient.Get("https://" + domain + ":" + strconv.Itoa(e.TLSPort) + "/")
@@ -336,6 +395,15 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 		if rec := admin("/sites/delete", url.Values{"csrf": {token[1]}, "id": {sid}, "confirm": {"on"}}, true); rec.Code != http.StatusSeeOther {
 			t.Fatalf("remove test site: %d", rec.Code)
 		}
+	}
+	if rec := admin("/certificates/delete", remove, true); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "管理面板") {
+		t.Fatalf("deletion of the panel certificate returned %d", rec.Code)
+	}
+	server.Close()
+	panelChoice.Set("certificate_id", "")
+	if rec := admin("/settings/tls", panelChoice, true); rec.Code != http.StatusSeeOther {
+		t.Fatalf("resetting the panel certificate returned %d", rec.Code)
 	}
 	if rec := admin("/certificates/delete", remove, true); rec.Code != http.StatusSeeOther {
 		t.Fatalf("delete unbound certificate: %d", rec.Code)
@@ -512,7 +580,7 @@ func TestMultiSiteAndAutomaticBan(t *testing.T) {
 	}
 }
 
-func writeTestCert(t *testing.T, root, host string) *x509.CertPool {
+func writeTestCert(t *testing.T, root, host string, aliases ...string) *x509.CertPool {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -521,7 +589,7 @@ func writeTestCert(t *testing.T, root, host string) *x509.CertPool {
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
 		Subject:      pkix.Name{CommonName: host},
-		DNSNames:     []string{host},
+		DNSNames:     append([]string{host}, aliases...),
 		NotBefore:    time.Now().Add(-time.Minute),
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

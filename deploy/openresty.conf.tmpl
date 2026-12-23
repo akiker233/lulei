@@ -67,7 +67,7 @@ http {
     server {
         listen {{$.HTTPListen}};
         {{if $.IPv6}}listen [::]:{{$.HTTPPort}};{{end}}
-        server_name {{serverName .Domain}};
+        server_name {{serverNames .}};
         set $lulei_site "{{.ID}}";
         log_by_lua_block { require("lulei_ops").measure() }
         {{template "acme" $}}
@@ -86,7 +86,7 @@ http {
         {{if $.IPv6}}listen [::]:{{$.HTTPPort}};{{end}}
         {{template "acme" $}}
         {{end}}
-        server_name {{serverName .Domain}};
+        server_name {{serverNames .}};
         set $lulei_site "{{.ID}}";
         set $lulei_window "{{.Window}}";
         set $lulei_max_requests "{{.MaxRequests}}";

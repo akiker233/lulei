@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>路垒 · {{if .CertPage}}证书{{else}}站点管理{{end}}</title>
+  <title>路垒 · {{if .CertPage}}证书{{else if .Settings}}设置{{else}}站点管理{{end}}</title>
   <link rel="icon" href="/static/logo.png">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/dialog.js" defer></script>
@@ -13,13 +13,14 @@
     <div class="bar-inner">
       <a class="brand" href="/"><img src="/static/logo.png" alt="" width="40" height="40"><strong>路垒</strong><span>LULEI</span></a>
       <nav aria-label="控制台">
-        <a href="/" {{if not (or .CertPage .Ops)}}aria-current="page"{{end}}>站点管理</a>
+        <a href="/" {{if not (or .CertPage .Ops .Settings)}}aria-current="page"{{end}}>站点管理</a>
         <a href="/certificates" {{if .CertPage}}aria-current="page"{{end}}>证书</a>
         <a href="/security" {{if .Ops}}{{if eq .Ops.Section "security"}}aria-current="page"{{end}}{{end}}>安全事件</a>
         <a href="/protection" {{if .Ops}}{{if eq .Ops.Section "protection"}}aria-current="page"{{end}}{{end}}>路径防护</a>
         <a href="/traffic" {{if .Ops}}{{if eq .Ops.Section "traffic"}}aria-current="page"{{end}}{{end}}>流量预算</a>
         <a href="/traffic/limits" {{if .Ops}}{{if eq .Ops.Section "limits"}}aria-current="page"{{end}}{{end}}>流量防刷</a>
         <a href="/alerts" {{if .Ops}}{{if eq .Ops.Section "alerts"}}aria-current="page"{{end}}{{end}}>站外告警</a>
+        <a href="/settings" {{if .Settings}}aria-current="page"{{end}}>设置</a>
       </nav>
       <form class="signout" action="/logout" method="post">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -31,6 +32,8 @@
   <main>
     {{if .Ops}}
     {{template "operations" .}}
+    {{else if .Settings}}
+    {{template "settings" .}}
     {{else if .CertPage}}
     {{template "certificates" .}}
     {{else}}
@@ -51,7 +54,7 @@
             <tbody>
             {{range .Sites}}
               <tr>
-                <td><b>{{.Name}}</b><span class="mono">{{.Domain}}</span></td>
+                <td><b>{{.Name}}</b><span class="mono">{{.Domain}}</span>{{if .Aliases}}<span class="mono domain-aliases">{{.Aliases}}</span>{{end}}</td>
                 <td><span class="mono endpoint">{{if .StaticRoot}}{{.StaticRoot}}{{else}}{{.Origin}}{{end}}</span></td>
                 <td>{{if .Enabled}}<span class="badge live">启用</span>{{else}}<span class="badge">暂停</span>{{end}}</td>
                 <td><a class="button subtle small" href="/?edit={{.ID}}" aria-label="编辑 {{.Name}}">编辑</a></td>
@@ -81,7 +84,11 @@
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="id" value="{{.Form.ID}}">
           <label>站点名称<input name="name" maxlength="80" required value="{{.Form.Name}}" placeholder="我的站点"></label>
-          <label>公开域名<input name="domain" maxlength="253" required value="{{.Form.Domain}}" placeholder="site.example.com 或 *.example.com" spellcheck="false" autocapitalize="off"></label>
+          <label>主域名<input name="domain" maxlength="253" required value="{{.Form.Domain}}" placeholder="site.example.com 或 *.example.com" spellcheck="false" autocapitalize="off"></label>
+          <label>其他域名
+            <textarea name="aliases" rows="2" maxlength="8192" placeholder="www.example.com&#10;*.files.example.com" spellcheck="false" autocapitalize="off" aria-describedby="aliases-hint">{{.Form.Aliases}}</textarea>
+            <span class="hint" id="aliases-hint">每行一个，或用逗号分隔。HTTPS 证书须覆盖全部域名。</span>
+          </label>
           <fieldset>
             <legend>内容来源（二选一）</legend>
             <label>HTTP(S) 源站<input type="url" name="origin" value="{{.Form.Origin}}" placeholder="http://127.0.0.1:3000" spellcheck="false"></label>

@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 )
@@ -16,6 +17,10 @@ const (
 	loginWindow     = 2 * time.Minute
 	loginLimit      = 10
 )
+
+var adminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{1,64}$")
+
+func validAdminUsername(name string) bool { return adminUsernamePattern.MatchString(name) }
 
 type loginFailures struct {
 	count int
@@ -54,8 +59,9 @@ func (p *panel) loggedIn(r *http.Request) bool {
 }
 
 func panelDestination(next string) string {
-	if next == "certificates" {
-		return "/certificates"
+	switch next {
+	case "certificates", "settings":
+		return "/" + next
 	}
 	return "/"
 }
@@ -91,7 +97,7 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 	}
 	data := loginForm{Username: r.PostForm.Get("username"), Next: r.PostForm.Get("next")}
 	password := sha256.Sum256([]byte(r.PostForm.Get("password")))
-	valid := subtle.ConstantTimeCompare(p.secret[:], password[:]) == 1 && data.Username == "admin"
+	valid := subtle.ConstantTimeCompare(p.secret[:], password[:]) == 1 && data.Username == p.username
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr

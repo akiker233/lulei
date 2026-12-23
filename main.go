@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
@@ -38,6 +37,10 @@ func run() error {
 	if len(password) < 16 {
 		return errors.New("请设置至少 16 个字符的 LULEI_ADMIN_PASSWORD")
 	}
+	username := env("LULEI_ADMIN_USERNAME", "admin")
+	if !validAdminUsername(username) {
+		return errors.New("LULEI_ADMIN_USERNAME 需要填写 1–64 个字母、数字或 ._@- 字符")
+	}
 	binary, err := exec.LookPath(env("LULEI_OPENRESTY", "openresty"))
 	if err != nil {
 		return fmt.Errorf("找不到 OpenResty，请设置 LULEI_OPENRESTY: %w", err)
@@ -64,30 +67,6 @@ func run() error {
 	adminIP := net.ParseIP(adminBind)
 	if adminIP == nil || adminIP.To4() == nil {
 		return errors.New("LULEI_ADMIN_BIND 必须是 IPv4 地址")
-	}
-	adminHost := strings.ToLower(strings.TrimSpace(os.Getenv("LULEI_ADMIN_HOST")))
-	if adminHost != "" && net.ParseIP(adminHost) == nil && !validDomain(adminHost) {
-		return errors.New("LULEI_ADMIN_HOST 必须是访问面板所用的 IP 或域名，不带端口")
-	}
-	adminCert, adminKey := os.Getenv("LULEI_ADMIN_TLS_CERT"), os.Getenv("LULEI_ADMIN_TLS_KEY")
-	if !adminIP.IsLoopback() && (adminHost == "" || adminCert == "" || adminKey == "") {
-		return errors.New("对外监听管理面板需要设置 LULEI_ADMIN_HOST、LULEI_ADMIN_TLS_CERT 和 LULEI_ADMIN_TLS_KEY")
-	}
-	if (adminCert == "") != (adminKey == "") {
-		return errors.New("管理面板的 TLS 证书和私钥必须一起设置")
-	}
-	var adminTLS *tls.Config
-	if adminCert != "" {
-		cert, err := tls.LoadX509KeyPair(adminCert, adminKey)
-		if err != nil {
-			return fmt.Errorf("读取面板证书: %w", err)
-		}
-		if adminHost != "" {
-			if err := cert.Leaf.VerifyHostname(adminHost); err != nil {
-				return fmt.Errorf("面板证书与访问地址不匹配: %w", err)
-			}
-		}
-		adminTLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
 	}
 	bind := env("LULEI_BIND", "0.0.0.0")
 	ip := net.ParseIP(bind)
@@ -119,6 +98,15 @@ func run() error {
 		return err
 	}
 	defer db.Close()
+	panelConfig := &panelRuntime{
+		username: username, fallbackHost: strings.ToLower(strings.TrimSpace(os.Getenv("LULEI_ADMIN_HOST"))),
+		fallbackCert: os.Getenv("LULEI_ADMIN_TLS_CERT"), fallbackKey: os.Getenv("LULEI_ADMIN_TLS_KEY"),
+		public: !adminIP.IsLoopback(),
+	}
+	adminTLS, err := panelConfig.startTLS(context.Background(), db, root)
+	if err != nil {
+		return err
+	}
 	sites, err := listSites(context.Background(), db)
 	if err != nil {
 		return err
@@ -146,7 +134,7 @@ func run() error {
 	notifier := &alerts{db: db, root: root, client: webhookClient(), wake: make(chan struct{}, 1)}
 	ops := &operations{db: db, edge: edge, alerts: notifier}
 	server := &http.Server{
-		Handler: newPanel(db, edge, password, adminHost, ops, acme), TLSConfig: adminTLS,
+		Handler: newPanel(db, edge, password, panelConfig, ops, acme), TLSConfig: adminTLS,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second, WriteTimeout: 50 * time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
@@ -192,7 +180,33 @@ func run() error {
 }
 
 func main() {
-	if err := run(); err != nil {
+	args := os.Args[1:]
+	executable, err := os.Executable()
+	if err != nil {
+		log.Fatal(err)
+	}
+	manager := filepath.Join(filepath.Dir(executable), "luleictl")
+	// Older systemd units started the binary without arguments.
+	runService := len(args) == 1 && args[0] == "serve"
+	if len(args) == 0 && os.Getenv("LULEI_ADMIN_PASSWORD") != "" {
+		_, managerErr := os.Stat(manager)
+		if os.Getenv("INVOCATION_ID") != "" || errors.Is(managerErr, os.ErrNotExist) {
+			runService = true
+		}
+	}
+	if runService {
+		if err := run(); err != nil {
+			log.Fatal(strings.TrimSpace(err.Error()))
+		}
+		return
+	}
+	cmd := exec.Command(manager, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(exit.ExitCode())
+		}
 		log.Fatal(strings.TrimSpace(err.Error()))
 	}
 }

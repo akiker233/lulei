@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,7 @@ var certificateIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type certificate struct {
 	ID, Name, Domains, Expires, Method string
+	Generation, Brand                  string
 	Used                               int
 	Expired                            bool
 	NotAfter                           time.Time
@@ -29,7 +31,7 @@ type certificate struct {
 func listCertificates(ctx context.Context, db *sql.DB) ([]certificate, error) {
 	rows, err := db.QueryContext(ctx, `SELECT c.id, c.name, c.domains, c.expires_at,
 		(SELECT count(*) FROM sites WHERE certificate_id = c.id),
-		COALESCE(a.method,'')
+		COALESCE(a.method,''),c.generation
 		FROM certificates c LEFT JOIN acme_orders a ON a.id=c.id ORDER BY c.name, c.id`)
 	if err != nil {
 		return nil, err
@@ -40,7 +42,7 @@ func listCertificates(ctx context.Context, db *sql.DB) ([]certificate, error) {
 	for rows.Next() {
 		var c certificate
 		var expires int64
-		if err := rows.Scan(&c.ID, &c.Name, &c.Domains, &expires, &c.Used, &c.Method); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Domains, &expires, &c.Used, &c.Method, &c.Generation); err != nil {
 			return nil, err
 		}
 		end := time.Unix(expires, 0).UTC()
@@ -77,8 +79,8 @@ func parseCertificateMaterial(chain, key []byte) (certificateMaterial, error) {
 		return material, errors.New("证书和私钥无法配对，请检查 PEM 格式并提供未加密的私钥")
 	}
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil || len(leaf.DNSNames) == 0 {
-		return material, errors.New("证书需要包含可用于站点的域名")
+	if err != nil || len(leaf.DNSNames) == 0 && len(leaf.IPAddresses) == 0 {
+		return material, errors.New("证书需要包含可用于站点或面板的域名或 IP 地址")
 	}
 	now := time.Now()
 	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
@@ -93,6 +95,38 @@ func parseCertificateMaterial(chain, key []byte) (certificateMaterial, error) {
 	}, nil
 }
 
+func certificateNames(leaf *x509.Certificate) string {
+	names := append([]string(nil), leaf.DNSNames...)
+	for _, ip := range leaf.IPAddresses {
+		names = append(names, ip.String())
+	}
+	return strings.Join(names, ", ")
+}
+
+func certificateBrand(root string, c certificate) string {
+	data, err := os.ReadFile(filepath.Join(certificateDirectory(root, c.ID, c.Generation), "fullchain.pem"))
+	if err != nil {
+		return ""
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return ""
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return ""
+	}
+	if bytes.Equal(leaf.RawSubject, leaf.RawIssuer) && leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
+		return "自签名"
+	}
+	for _, brand := range leaf.Issuer.Organization {
+		if brand = strings.TrimSpace(brand); brand != "" {
+			return brand
+		}
+	}
+	return leaf.Issuer.CommonName
+}
+
 func newCertificateID() string {
 	idBytes := make([]byte, 16)
 	_, _ = rand.Read(idBytes)
@@ -101,6 +135,13 @@ func newCertificateID() string {
 
 func certificateDirectory(root, id, generation string) string {
 	return filepath.Join(root, "certificates", id, generation)
+}
+
+func siteCertificateDirectory(root string, site Site) string {
+	if site.CertificateID != "" {
+		return certificateDirectory(root, site.CertificateID, site.CertificateGeneration)
+	}
+	return filepath.Join(root, "tls", strings.Replace(site.Domain, "*.", "_wildcard.", 1))
 }
 
 func removeCertificateFiles(dir string) {
@@ -147,7 +188,7 @@ func importCertificate(db *sql.DB, root, name, chain, key string) error {
 		return err
 	}
 	_, err = db.Exec("INSERT INTO certificates (id, name, domains, expires_at) VALUES (?, ?, ?, ?)",
-		id, name, strings.Join(material.Leaf.DNSNames, ", "), material.Leaf.NotAfter.Unix())
+		id, name, certificateNames(material.Leaf), material.Leaf.NotAfter.Unix())
 	if err != nil {
 		removeCertificateFiles(dir)
 	}
@@ -155,18 +196,19 @@ func importCertificate(db *sql.DB, root, name, chain, key string) error {
 }
 
 func checkSiteCertificate(ctx context.Context, tx *sql.Tx, root string, s Site) error {
-	if s.CertificateID == "" {
+	if s.CertificateID == "" && (!s.TLS || s.Aliases == "") {
 		return nil
 	}
-	var generation string
-	err := tx.QueryRowContext(ctx, "SELECT generation FROM certificates WHERE id=?", s.CertificateID).Scan(&generation)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errors.New("所选证书不存在")
+	if s.CertificateID != "" {
+		err := tx.QueryRowContext(ctx, "SELECT generation FROM certificates WHERE id=?", s.CertificateID).Scan(&s.CertificateGeneration)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("所选证书不存在")
+		}
+		if err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	chain, err := os.ReadFile(filepath.Join(certificateDirectory(root, s.CertificateID, generation), "fullchain.pem"))
+	chain, err := os.ReadFile(filepath.Join(siteCertificateDirectory(root, s), "fullchain.pem"))
 	if err != nil {
 		return errors.New("所选证书文件无法读取")
 	}
@@ -178,10 +220,12 @@ func checkSiteCertificate(ctx context.Context, tx *sql.Tx, root string, s Site) 
 	if err != nil {
 		return errors.New("所选证书文件无效")
 	}
-	if certificateCovers(leaf, s.Domain) {
-		return nil
+	for _, domain := range s.domains() {
+		if !certificateCovers(leaf, domain) {
+			return fmt.Errorf("所选证书未覆盖站点域名 %s", domain)
+		}
 	}
-	return errors.New("所选证书未覆盖站点域名")
+	return nil
 }
 
 func certificateCovers(leaf *x509.Certificate, domain string) bool {

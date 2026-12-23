@@ -18,6 +18,7 @@ import (
 type Site struct {
 	ID                         int64
 	Name, Domain, Origin       string
+	Aliases                    string
 	Enabled, TLS, PreserveHost bool
 	MaxRequests, Window, Ban   int
 	Connections, DownloadKiB   int
@@ -46,29 +47,59 @@ func validDomain(value string) bool {
 	return true
 }
 
-func (s Site) wildcard() bool { return strings.HasPrefix(s.Domain, "*.") }
+func (s Site) domains() []string {
+	return append([]string{s.Domain}, strings.Fields(s.Aliases)...)
+}
 
 func (s Site) matchesHost(host string) bool {
-	if !s.wildcard() {
-		return s.Domain == host
-	}
 	label, suffix, ok := strings.Cut(host, ".")
-	return ok && domainLabel.MatchString(label) && suffix == s.Domain[2:]
+	for _, domain := range s.domains() {
+		if domain == host || strings.HasPrefix(domain, "*.") && ok &&
+			domainLabel.MatchString(label) && suffix == domain[2:] {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeSiteDomain(input string) (string, error) {
+	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(input), "."))
+	suffix := strings.TrimPrefix(domain, "*.")
+	if !validDomain(suffix) || !strings.Contains(suffix, ".") || net.ParseIP(suffix) != nil {
+		return "", fmt.Errorf("域名 %q 无效，请填写完整域名或一级通配域名", input)
+	}
+	return domain, nil
 }
 
 func (s *Site) validate() error {
 	s.Name = strings.TrimSpace(s.Name)
-	s.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s.Domain), "."))
+
 	s.Origin = strings.TrimSpace(s.Origin)
 	s.CachePrefix = strings.TrimSpace(s.CachePrefix)
 	s.StaticRoot = strings.TrimSpace(s.StaticRoot)
 	if s.Name == "" || len([]rune(s.Name)) > 80 {
 		return errors.New("站点名称应为 1–80 个字符")
 	}
-	suffix := strings.TrimPrefix(s.Domain, "*.")
-	if !validDomain(suffix) || !strings.Contains(suffix, ".") || net.ParseIP(suffix) != nil {
-		return errors.New("请输入完整域名或一级通配域名，例如 site.example.com 或 *.example.com")
+	primary, err := normalizeSiteDomain(s.Domain)
+	if err != nil {
+		return err
 	}
+	seen := map[string]bool{primary: true}
+	var aliases []string
+	for _, input := range strings.Fields(strings.NewReplacer(",", " ", "，", " ").Replace(s.Aliases)) {
+		domain, err := normalizeSiteDomain(input)
+		if err != nil {
+			return err
+		}
+		if !seen[domain] {
+			aliases = append(aliases, domain)
+			seen[domain] = true
+		}
+	}
+	if len(seen) > 32 {
+		return errors.New("每个站点最多配置 32 个域名")
+	}
+	s.Domain, s.Aliases = primary, strings.Join(aliases, "\n")
 	if (s.StaticRoot == "") == (s.Origin == "") {
 		return errors.New("源站地址与静态目录只能填写一项")
 	}
@@ -152,7 +183,7 @@ func migrateSites(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	for _, column := range []string{"static_root", "certificate_id"} {
+	for _, column := range []string{"static_root", "certificate_id", "aliases"} {
 		var columns int
 		if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('sites') WHERE name=?", column).Scan(&columns); err != nil {
 			return err
@@ -174,6 +205,9 @@ func migrateSites(db *sql.DB) error {
 	if err := migrateACME(tx); err != nil {
 		return err
 	}
+	if _, err := tx.Exec("CREATE TABLE IF NOT EXISTS panel_tls (id INTEGER PRIMARY KEY CHECK(id=1), host TEXT NOT NULL, certificate_id TEXT NOT NULL)"); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -183,7 +217,7 @@ type siteReader interface {
 
 func listSites(ctx context.Context, conn siteReader) ([]Site, error) {
 	rows, err := conn.QueryContext(ctx, `SELECT id, name, domain, origin, enabled, tls, preserve_host,
-		max_requests, window, ban, connections, download_kib, cache_prefix, static_root, certificate_id,
+		max_requests, window, ban, connections, download_kib, cache_prefix, static_root, certificate_id, aliases,
 		COALESCE((SELECT generation FROM certificates WHERE id=sites.certificate_id), '') FROM sites ORDER BY domain`)
 	if err != nil {
 		return nil, err
@@ -193,7 +227,7 @@ func listSites(ctx context.Context, conn siteReader) ([]Site, error) {
 	for rows.Next() {
 		var s Site
 		err := rows.Scan(&s.ID, &s.Name, &s.Domain, &s.Origin, &s.Enabled, &s.TLS,
-			&s.PreserveHost, &s.MaxRequests, &s.Window, &s.Ban, &s.Connections, &s.DownloadKiB, &s.CachePrefix, &s.StaticRoot, &s.CertificateID, &s.CertificateGeneration)
+			&s.PreserveHost, &s.MaxRequests, &s.Window, &s.Ban, &s.Connections, &s.DownloadKiB, &s.CachePrefix, &s.StaticRoot, &s.CertificateID, &s.Aliases, &s.CertificateGeneration)
 		if err != nil {
 			return nil, err
 		}
@@ -223,16 +257,40 @@ func listSites(ctx context.Context, conn siteReader) ([]Site, error) {
 }
 
 func putSite(ctx context.Context, tx *sql.Tx, s Site) error {
+	wanted := make(map[string]bool)
+	for _, domain := range s.domains() {
+		wanted[domain] = true
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT name,domain,aliases FROM sites WHERE id<>?", s.ID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var other Site
+		if err := rows.Scan(&other.Name, &other.Domain, &other.Aliases); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		for _, domain := range other.domains() {
+			if wanted[domain] {
+				_ = rows.Close()
+				return fmt.Errorf("域名 %s 已由站点 %s 使用", domain, other.Name)
+			}
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
 	args := []any{s.Name, s.Domain, s.Origin, s.Enabled, s.TLS, s.PreserveHost,
-		s.MaxRequests, s.Window, s.Ban, s.Connections, s.DownloadKiB, s.CachePrefix, s.StaticRoot, s.CertificateID}
+		s.MaxRequests, s.Window, s.Ban, s.Connections, s.DownloadKiB, s.CachePrefix, s.StaticRoot, s.CertificateID, s.Aliases}
 	if s.ID == 0 {
 		_, err := tx.ExecContext(ctx, `INSERT INTO sites
-			(name, domain, origin, enabled, tls, preserve_host, max_requests, window, ban, connections, download_kib, cache_prefix, static_root, certificate_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args...)
+			(name, domain, origin, enabled, tls, preserve_host, max_requests, window, ban, connections, download_kib, cache_prefix, static_root, certificate_id, aliases)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args...)
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE sites SET name=?, domain=?, origin=?, enabled=?, tls=?,
-		preserve_host=?, max_requests=?, window=?, ban=?, connections=?, download_kib=?, cache_prefix=?, static_root=?, certificate_id=? WHERE id=?`,
+		preserve_host=?, max_requests=?, window=?, ban=?, connections=?, download_kib=?, cache_prefix=?, static_root=?, certificate_id=?, aliases=? WHERE id=?`,
 		append(args, s.ID)...)
 	return requireSite(result, err)
 }

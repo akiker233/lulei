@@ -29,6 +29,8 @@ type panel struct {
 	edge     *edge
 	csrf     string
 	secret   [sha256.Size]byte
+	username string
+	runtime  *panelRuntime
 	mutate   sync.Mutex
 	authMu   sync.Mutex
 	sessions map[[sha256.Size]byte]time.Time
@@ -39,6 +41,7 @@ type panel struct {
 
 type page struct {
 	Ops                          *operationsView
+	Settings                     *panelSettingsView
 	ACMEOrders                   []acmeOrder
 	ACMEForm                     acmeOrder
 	ShowACME                     bool
@@ -52,12 +55,11 @@ type page struct {
 	CertPage, ShowSite, ShowCert bool
 }
 
-func newPanel(db *sql.DB, edge *edge, password, publicHost string, ops *operations, acme *acmeManager) http.Handler {
+func newPanel(db *sql.DB, edge *edge, password string, config *panelRuntime, ops *operations, acme *acmeManager) http.Handler {
 	p := &panel{
 		db: db, edge: edge, csrf: rand.Text(), secret: sha256.Sum256([]byte(password)),
 		sessions: make(map[[sha256.Size]byte]time.Time), failures: make(map[string]loginFailures),
-		ops:  ops,
-		acme: acme,
+		ops: ops, acme: acme, username: config.username, runtime: config,
 	}
 	if acme != nil {
 		acme.publish = p.change
@@ -92,7 +94,10 @@ func newPanel(db *sql.DB, edge *edge, password, publicHost string, ops *operatio
 	mux.HandleFunc("GET /alerts", p.alertsPage)
 	mux.HandleFunc("POST /alerts/save", p.saveAlerts)
 	mux.HandleFunc("POST /alerts/test", p.testAlert)
+	mux.HandleFunc("GET /settings", p.settingsPage)
+	mux.HandleFunc("POST /settings/tls", p.savePanelTLS)
 	origin := http.NewCrossOriginProtection()
+	publicHost := config.active.Host
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
@@ -121,6 +126,8 @@ func newPanel(db *sql.DB, edge *edge, password, publicHost string, ops *operatio
 				destination := "/login"
 				if r.URL.Path == "/certificates" {
 					destination += "?next=certificates"
+				} else if r.URL.Path == "/settings" {
+					destination += "?next=settings"
 				}
 				http.Redirect(w, r, destination, http.StatusSeeOther)
 			} else {
@@ -171,7 +178,7 @@ func (p *panel) serve(w http.ResponseWriter, r *http.Request, status int, form S
 
 func (p *panel) render(w http.ResponseWriter, r *http.Request, status int, data page) {
 	data.CSRF = p.csrf
-	if data.CertPage || data.ShowSite {
+	if data.CertPage || data.ShowSite || data.Settings != nil {
 		var err error
 		data.Certificates, err = listCertificates(r.Context(), p.db)
 		if err != nil {
@@ -182,6 +189,11 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, status int, data 
 	}
 	if data.CertPage {
 		var err error
+		if p.edge != nil {
+			for i := range data.Certificates {
+				data.Certificates[i].Brand = certificateBrand(p.edge.Root, data.Certificates[i])
+			}
+		}
 		data.ACMEOrders, err = listACMEOrders(r.Context(), p.db)
 		if err != nil {
 			log.Print(err)
@@ -261,7 +273,7 @@ func (p *panel) index(w http.ResponseWriter, r *http.Request) {
 func (p *panel) save(w http.ResponseWriter, r *http.Request) {
 	val := r.PostForm.Get
 	form := Site{
-		Name: val("name"), Domain: val("domain"), Origin: val("origin"), StaticRoot: val("static_root"),
+		Name: val("name"), Domain: val("domain"), Aliases: val("aliases"), Origin: val("origin"), StaticRoot: val("static_root"),
 		Enabled: val("enabled") == "on", TLS: val("tls") == "on",
 		PreserveHost: val("preserve_host") == "on", CachePrefix: val("cache_prefix"),
 		CertificateID: val("certificate_id"),

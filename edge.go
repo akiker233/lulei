@@ -46,18 +46,16 @@ var edgeTemplate = template.Must(template.New("openresty").Funcs(template.FuncMa
 		}
 		return string(data)
 	},
-	"serverName": func(domain string) string {
-		if strings.HasPrefix(domain, "*.") {
-			return `"~^[a-z0-9-]+[.]` + strings.ReplaceAll(domain[2:], ".", "[.]") + `$"`
+	"serverNames": func(site Site) string {
+		names := site.domains()
+		for i, domain := range names {
+			if strings.HasPrefix(domain, "*.") {
+				names[i] = `"~^[a-z0-9-]+[.]` + strings.ReplaceAll(domain[2:], ".", "[.]") + `$"`
+			}
 		}
-		return domain
+		return strings.Join(names, " ")
 	},
-	"certDir": func(root string, site Site) string {
-		if site.CertificateID != "" {
-			return certificateDirectory(root, site.CertificateID, site.CertificateGeneration)
-		}
-		return filepath.Join(root, "tls", strings.Replace(site.Domain, "*.", "_wildcard.", 1))
-	},
+	"certDir": siteCertificateDirectory,
 }).Parse(nginxConfig))
 
 type edgeSettings struct {

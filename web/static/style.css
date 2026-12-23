@@ -103,6 +103,7 @@ tr:last-child td { border-bottom: 0; }
 td b, .mono { display: block; }
 .mono { font: 12px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; color: #475d54; }
 .endpoint { min-width: 105px; }
+.domain-aliases { white-space: pre-line; }
 .badge { padding: 3px 8px; border-radius: 999px; background: #eef2ef; color: #4a5b51; white-space: nowrap; font-size: 12px; }
 .badge.live { background: #e3f4ea; color: #186043; }
 .empty { min-height: 340px; display: grid; align-content: center; justify-items: center; gap: 10px; padding: 30px 20px; text-align: center; }

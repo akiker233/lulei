@@ -1,0 +1,32 @@
+{{define "settings"}}
+<div class="heading"><div><h1>设置</h1><p>管理路垒后台的登录信息和 HTTPS 证书。</p></div></div>
+{{if .Message}}<div class="notice" role="status">{{.Message}}</div>{{end}}
+{{if .Problem}}<div class="notice error" role="alert">{{.Problem}}</div>{{end}}
+<section class="surface">
+  <div class="section-head"><h2>管理面板 HTTPS</h2>
+    <span class="badge {{if .Settings.HTTPS}}live{{end}}">{{if .Settings.HTTPS}}HTTPS{{else}}HTTP{{end}}</span>
+  </div>
+  <form class="form ops-form" action="/settings/tls" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>面板证书<select name="certificate_id">
+      <option value="">使用服务配置</option>
+      {{range .Certificates}}<option value="{{.ID}}" {{if eq .ID $.Settings.Selection.CertificateID}}selected{{end}}>{{.Name}} · {{.Domains}}{{if .Expired}}（已过期）{{end}}</option>{{end}}
+    </select></label>
+    <label>面板访问 IP 或域名<input name="host" value="{{.Settings.Selection.Host}}" placeholder="panel.example.com" maxlength="253" spellcheck="false" autocapitalize="off"></label>
+    {{if .Settings.Active.Host}}<p class="hint">当前访问地址 {{.Settings.Active.Host}}</p>{{end}}
+    <p class="hint">选择证书时，访问地址须在证书覆盖范围内。使用服务配置时，地址和证书由服务环境变量设置。</p>
+    {{if .Settings.Pending}}<p class="notice" role="status">保存的设置与当前运行配置不同。重启服务后会尝试应用保存的设置。</p>{{end}}
+    <div class="form-actions">
+      <button class="button primary">保存设置</button>
+      <a class="button subtle" href="/certificates">管理证书</a>
+    </div>
+  </form>
+</section>
+<section class="surface ops-section">
+  <div class="section-head"><h2>管理员</h2></div>
+  <div class="form">
+    <p>当前账号 <strong>{{.Settings.Username}}</strong></p>
+    <p class="hint">在服务器运行 <code>sudo lulei</code>，可修改账号和密码，也可重启服务以应用面板 HTTPS 设置。</p>
+  </div>
+</section>
+{{end}}

@@ -12,11 +12,12 @@
   {{if .Certificates}}
   <div class="table-scroll">
     <table>
-      <thead><tr><th scope="col">名称</th><th scope="col">覆盖域名</th><th scope="col">到期时间</th><th scope="col">关联站点</th><th scope="col">操作</th></tr></thead>
+      <thead><tr><th scope="col">名称</th><th scope="col">签发品牌</th><th scope="col">覆盖地址</th><th scope="col">到期时间</th><th scope="col">关联站点</th><th scope="col">操作</th></tr></thead>
       <tbody>
       {{range .Certificates}}
         <tr>
           <td><b>{{.Name}}</b><span class="mono">{{if eq .Method "manual"}}ACME 手动 DNS 验证{{else if .Method}}ACME 自动续期{{else}}手动导入{{end}}</span></td>
+          <td>{{if .Brand}}{{.Brand}}{{else}}—{{end}}</td>
           <td><span class="mono">{{.Domains}}</span></td>
           <td class="cert-expiry">{{.Expires}}{{if .Expired}} <span class="badge">已过期</span>{{end}}</td>
           <td>{{.Used}}</td>
@@ -120,7 +121,10 @@
     </div>
   </form>
   {{end}}
-  {{if .Used}}<div class="form"><p class="hint">有 {{.Used}} 个站点使用此证书。请先为这些站点更换证书，再删除。</p></div>
+  {{if or .Used .PanelUse}}<div class="form">
+    {{if .Used}}<p class="hint">有 {{.Used}} 个站点使用此证书。请先为这些站点更换证书，再删除。</p>{{end}}
+    {{if .PanelUse}}<p class="hint">此证书关联管理面板。请先更换面板证书并重启服务。</p>{{end}}
+  </div>
   {{else if ne .State "running"}}
   <form class="remove" action="/certificates/delete" method="post">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
