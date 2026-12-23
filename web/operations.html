@@ -1,0 +1,150 @@
+{{define "operations"}}
+{{if eq .Ops.Section "security"}}
+<div class="heading"><div><h1>安全事件</h1><p>查看最近的观察命中和封禁，可解除仍在生效的封禁。</p></div></div>
+{{if .Ops.Notice}}<div class="notice" role="status">{{.Ops.Notice}}</div>{{end}}
+<section class="surface">
+  <form class="ops-filter" action="/security" method="get">
+    <label>站点<select name="site">
+      <option value="0">全部站点</option>
+      {{range .Ops.Sites}}<option value="{{.ID}}" {{if eq .ID $.Ops.Site}}selected{{end}}>{{.Domain}}</option>{{end}}
+    </select></label>
+    <button class="button primary">筛选</button>
+  </form>
+  {{if .Ops.Events}}
+  <div class="table-scroll"><table>
+    <thead><tr><th>时间</th><th>站点 / 路径</th><th>客户端 IP</th><th>规则</th><th>动作</th><th>操作</th></tr></thead>
+    <tbody>
+    {{range .Ops.Events}}
+      <tr>
+        <td class="compact">{{.Date}}</td>
+        <td><b>{{.Host}}</b><span class="mono">{{.Path}}</span></td>
+        <td class="compact">{{.Client}}</td>
+        <td>{{.Rule}}</td>
+        <td>{{if eq .Kind "observe"}}观察{{else if eq .Kind "traffic"}}流量超限{{else if .Active}}封禁至 {{.UntilDate}}{{else}}封禁已结束{{end}}</td>
+        <td>{{if .Active}}
+          <form action="/security/release" method="post">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <button class="button subtle">解封</button>
+          </form>
+        {{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<div class="empty"><strong>还没有匹配的事件</strong></div>{{end}}
+</section>
+{{else if eq .Ops.Section "protection"}}
+<div class="heading"><div><h1>路径防护</h1><p>匹配最长的路径规则优先，未命中路径时使用站点默认规则。</p></div></div>
+{{if .Ops.Notice}}<div class="notice" role="status">{{.Ops.Notice}}</div>{{end}}
+{{if .Ops.Problem}}<div class="notice error" role="alert">{{.Ops.Problem}}</div>{{end}}
+<section class="surface">
+  <form class="ops-filter" action="/protection" method="get">
+    <label>站点<select name="site">
+      {{range .Ops.Sites}}<option value="{{.ID}}" {{if eq .ID $.Ops.Site}}selected{{end}}>{{.Domain}}</option>{{end}}
+    </select></label>
+    <button class="button primary">查看规则</button>
+  </form>
+  {{if .Ops.Rules}}
+  <div class="table-scroll"><table>
+    <thead><tr><th>路径前缀</th><th>模式</th><th>阈值</th><th>封禁</th><th>操作</th></tr></thead>
+    <tbody>{{range .Ops.Rules}}
+      <tr>
+        <td class="mono">{{.Path}}</td>
+        <td>{{if eq .Mode "observe"}}观察{{else}}拦截{{end}}</td>
+        <td>{{.Maximum}} 次 / {{.Window}} 秒</td>
+        <td>{{if eq .Mode "block"}}{{.Ban}} 秒{{else}}—{{end}}</td>
+        <td><a class="edit" href="/protection?site={{.Site}}&amp;edit={{.ID}}">编辑</a></td>
+      </tr>
+    {{end}}</tbody>
+  </table></div>
+  {{end}}
+</section>
+{{if .Ops.Site}}
+<section class="surface ops-section">
+  <div class="section-head"><h2>{{if .Ops.Rule.ID}}编辑规则{{else}}添加规则{{end}}</h2></div>
+  <form class="form ops-form" action="/protection/save" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="id" value="{{.Ops.Rule.ID}}">
+    <input type="hidden" name="site" value="{{.Ops.Site}}">
+    <div class="grid">
+      <label>路径前缀<input name="path" value="{{.Ops.Rule.Path}}" placeholder="/api/search" required></label>
+      <label>模式<select name="mode">
+        <option value="observe" {{if eq .Ops.Rule.Mode "observe"}}selected{{end}}>观察</option>
+        <option value="block" {{if eq .Ops.Rule.Mode "block"}}selected{{end}}>拦截</option>
+      </select></label>
+    </div>
+    <div class="grid three">
+      <label>请求上限<input name="max_requests" type="number" min="1" max="100000" value="{{.Ops.Rule.Maximum}}" required></label>
+      <label>统计窗口（秒）<input name="window" type="number" min="1" max="300" value="{{.Ops.Rule.Window}}" required></label>
+      <label>封禁时长（秒）<input name="ban" type="number" min="5" max="86400" value="{{.Ops.Rule.Ban}}" required></label>
+    </div>
+    <label>此规则的 IP 白名单<input name="allow_ips" value="{{.Ops.AllowText}}" placeholder="多个地址用逗号隔开"></label>
+    <p class="hint">观察模式记录超限事件，拦截模式临时封禁。白名单只跳过当前路径规则。</p>
+    <button class="button primary publish">保存规则</button>
+  </form>
+  {{if .Ops.Rule.ID}}
+  <form class="remove" action="/protection/delete" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="id" value="{{.Ops.Rule.ID}}">
+    <input type="hidden" name="site" value="{{.Ops.Site}}">
+    <a href="/protection?site={{.Ops.Site}}" class="edit">返回添加</a>
+    <button class="button danger">删除规则</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+{{else if eq .Ops.Section "limits"}}
+{{template "traffic-limits" .}}
+{{else if eq .Ops.Section "alerts"}}
+{{template "alerts" .}}
+{{else}}
+<div class="heading"><div><h1>流量预算</h1><p>本期从 {{.Ops.Cycle}} 起。全机统计公网网卡的双向用量，单站统计 HTTP 请求与响应的估算量。</p></div></div>
+{{if .Ops.Notice}}<div class="notice" role="status">{{.Ops.Notice}}</div>{{end}}
+<section class="surface">
+  <div class="section-head"><h2>本期用量</h2><span class="running">{{if .Ops.Network}}网卡 {{.Ops.Network}}{{else}}网卡计数不可用{{end}}</span></div>
+  <div class="table-scroll"><table>
+    <thead><tr><th>范围</th><th>已用 / 额度（GB）</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {{$node := index .Ops.Budgets 0}}
+    <tr><td>整台 VPS</td><td>{{printf "%.3f" $node.UsedGB}} / {{if $node.Quota}}{{printf "%.3f" $node.QuotaGB}}{{else}}不限{{end}}</td>
+      <td>{{$node.State}}</td><td><a class="edit" href="/traffic?site=0#traffic-form">设置</a></td></tr>
+    {{range .Ops.Sites}}
+      {{$budget := index $.Ops.Budgets .ID}}
+      <tr><td><b>{{.Name}}</b><span class="mono">{{.Domain}}</span></td>
+        <td>{{printf "%.3f" $budget.UsedGB}} / {{if $budget.Quota}}{{printf "%.3f" $budget.QuotaGB}}{{else}}不限{{end}}</td>
+        <td>{{$budget.State}}{{if eq $budget.Action "throttle"}} · 路径限速{{else if eq $budget.Action "block"}} · 路径暂停{{end}}</td>
+        <td><a class="edit" href="/traffic?site={{.ID}}#traffic-form">设置</a></td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+<section class="surface ops-section" id="traffic-form">
+  <div class="section-head"><h2>{{if .Ops.Site}}{{range .Ops.Sites}}{{if eq .ID $.Ops.Site}}{{.Name}}的预算{{end}}{{end}}{{else}}全机预算{{end}}</h2></div>
+  <form class="form ops-form" action="/traffic/save" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="site" value="{{.Ops.Site}}">
+    <label>本期额度（GB，0 为不限）<input name="quota" type="number" min="0" max="1000000" step="any" value="{{.Ops.Budget.QuotaGB}}" required></label>
+    {{if .Ops.Site}}
+    <label>降级动作<select name="mode">
+      <option value="alert" {{if eq .Ops.Budget.Mode "alert"}}selected{{end}}>仅告警</option>
+      <option value="throttle" {{if eq .Ops.Budget.Mode "throttle"}}selected{{end}}>限制下载速度</option>
+      <option value="block" {{if eq .Ops.Budget.Mode "block"}}selected{{end}}>暂停指定路径</option>
+    </select></label>
+    <div class="grid">
+      <label>降级路径<input name="path" value="{{.Ops.Budget.Path}}" placeholder="/downloads"></label>
+      <label>限速（KiB/s）<input name="rate" type="number" min="0" max="102400" value="{{.Ops.Budget.Rate}}"></label>
+    </div>
+    <p class="hint">单站或全机达到各自额度的 85% 时，对选定路径生效。其余路径照常服务。</p>
+    {{else}}
+    <div class="grid">
+      <label>每月账单起始日<input name="bill_day" type="number" min="1" max="28" value="{{.Ops.Budget.Day}}" required></label>
+      <label>本期补录用量（GB）<input name="prior" type="number" min="0" max="1000000" step="any" value="{{.Ops.Budget.PriorGB}}"></label>
+    </div>
+    <p class="hint">系统从部署后开始计算增量。可以补录本期此前的用量。达到 70% 会告警，达到 85% 时执行各站点选定的降级动作。</p>
+    {{end}}
+    <button class="button primary publish">保存预算</button>
+  </form>
+</section>
+{{end}}
+{{end}}

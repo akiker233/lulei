@@ -1,0 +1,53 @@
+{{define "traffic-limits"}}
+<div class="heading"><div><h1>流量防刷</h1><p>按站点和路径限制 HTTP 响应正文的传输量。</p></div></div>
+{{if .Ops.Notice}}<div class="notice" role="status">{{.Ops.Notice}}</div>{{end}}
+{{if .Ops.Problem}}<div class="notice error" role="alert">{{.Ops.Problem}}</div>{{end}}
+<section class="surface">
+  {{if .Ops.Sites}}
+  <form class="ops-filter" action="/traffic/limits" method="get">
+    <label>站点<select name="site">
+      {{range .Ops.Sites}}<option value="{{.ID}}" {{if eq .ID $.Ops.Site}}selected{{end}}>{{.Domain}}</option>{{end}}
+    </select></label>
+    <button class="button primary">查看规则</button>
+  </form>
+  {{else}}
+  <div class="empty"><strong>请先添加站点</strong></div>
+  {{end}}
+  {{if .Ops.Limits}}
+  <div class="table-scroll"><table>
+    <thead><tr><th>路径前缀</th><th>每 IP（MB）</th><th>所有 IP 合计（MB）</th><th>窗口（分钟）</th><th>操作</th></tr></thead>
+    <tbody>{{range .Ops.Limits}}<tr>
+      <td class="mono">{{.Path}}</td><td>{{if .PerIP}}{{.PerIPMB}}{{else}}—{{end}}</td><td>{{if .Shared}}{{.SharedMB}}{{else}}—{{end}}</td><td>{{.Minutes}}</td>
+      <td><a class="edit" href="/traffic/limits?site={{.Site}}&amp;edit={{.ID}}">编辑</a></td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{end}}
+</section>
+{{if .Ops.Site}}
+<section class="surface ops-section">
+  <div class="section-head"><h2>{{if .Ops.Limit.ID}}编辑规则{{else}}添加规则{{end}}</h2></div>
+  <form class="form ops-form" action="/traffic/limits/save" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="site" value="{{.Ops.Site}}">
+    <input type="hidden" name="id" value="{{.Ops.Limit.ID}}">
+    <label>路径前缀<input name="path" value="{{.Ops.Limit.Path}}" placeholder="/downloads" required></label>
+    <div class="grid three">
+      <label>每 IP 上限（MB）<input name="per_ip" type="number" min="0" max="1000000" value="{{.Ops.Limit.PerIPMB}}" required></label>
+      <label>所有 IP 合计上限（MB）<input name="shared" type="number" min="0" max="1000000" value="{{.Ops.Limit.SharedMB}}" required></label>
+      <label>窗口（分钟）<input name="minutes" type="number" min="1" max="1440" value="{{.Ops.Limit.Minutes}}" required></label>
+    </div>
+    <p class="hint">填 0 可关闭其中一项。路径用 / 表示全站，同时匹配时采用最长前缀。达到上限后，新请求会收到 HTTP 429，超过额度的下载会中止。</p>
+    <button class="button primary publish">保存规则</button>
+  </form>
+  {{if .Ops.Limit.ID}}
+  <form class="remove" action="/traffic/limits/delete" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="site" value="{{.Ops.Site}}">
+    <input type="hidden" name="id" value="{{.Ops.Limit.ID}}">
+    <a class="edit" href="/traffic/limits?site={{.Ops.Site}}">返回添加</a>
+    <button class="button danger">删除规则</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+{{end}}

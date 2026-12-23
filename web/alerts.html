@@ -1,0 +1,23 @@
+{{define "alerts"}}
+<div class="heading"><div><h1>站外告警</h1><p>接收流量预算、证书到期、签发失败和手动 DNS 验证提醒。</p></div></div>
+{{if .Ops.Notice}}<div class="notice" role="status">{{.Ops.Notice}}</div>{{end}}
+{{if .Ops.Problem}}<div class="notice error" role="alert">{{.Ops.Problem}}</div>{{end}}
+<section class="surface">
+  <div class="section-head"><h2>Webhook</h2></div>
+  <form class="form ops-form" method="post" action="/alerts/save">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>接收方式<select name="kind">
+      <option value="wecom" {{if eq .Ops.Alert.Kind "wecom"}}selected{{end}}>企业微信群机器人</option>
+      <option value="json" {{if eq .Ops.Alert.Kind "json"}}selected{{end}}>通用 JSON Webhook</option>
+    </select></label>
+    <label>Webhook 地址<input name="url" type="password" maxlength="2048" autocomplete="off"
+      placeholder="{{if .Ops.AlertEnabled}}已保存，留空沿用{{else}}https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…{{end}}"></label>
+    {{if .Ops.Alert.Status}}<p class="hint">最近发送 · {{.Ops.Alert.Status}} · {{.Ops.AlertTime}}</p>{{end}}
+    <button class="button primary publish">保存设置</button>
+    {{if .Ops.AlertEnabled}}
+    <button class="button subtle" formaction="/alerts/test">发送测试消息</button>
+    <button class="button subtle" name="action" value="disable">停用告警</button>
+    {{end}}
+  </form>
+</section>
+{{end}}

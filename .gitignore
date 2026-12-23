@@ -1,0 +1,10 @@
+/data/
+/dist/
+/lulei
+/lulei.exe
+/.env
+/lulei.env
+*.pem
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

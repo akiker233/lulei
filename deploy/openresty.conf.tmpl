@@ -1,0 +1,198 @@
+worker_processes 1;
+worker_shutdown_timeout 15s;
+pid logs/edge.pid;
+error_log stderr warn;
+events { worker_connections 1024; }
+
+http {
+    access_log off;
+    server_tokens off;
+    lua_code_cache on;
+    lua_shared_dict lulei_requests 4m;
+    lua_shared_dict lulei_bans 4m;
+    lua_shared_dict lulei_ops 3m;
+    lua_shared_dict lulei_budget 256k;
+    lua_shared_dict lulei_traffic_limits 4m;
+    init_by_lua_block {
+        package.loaded.lulei_ops = dofile(ngx.config.prefix() .. "operations.lua")
+    }
+    limit_conn_zone "$server_name:$binary_remote_addr" zone=lulei_connections:4m;
+    limit_req_zone $server_name zone=lulei_total:1m rate=300r/s;
+    limit_req_status 429;
+    limit_conn_status 429;
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        '' '';
+    }
+    map "$http_authorization|$http_cookie|$http_range|$http_upgrade" $skip_cache {
+        "|||" 0;
+        default 1;
+    }
+    proxy_cache_path cache levels=1:2 keys_zone=lulei_cache:4m max_size=1g
+        min_free=2g inactive=24h use_temp_path=off;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 60s;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    server {
+        listen 127.0.0.1:{{.ControlPort}};
+        location = /revision { return 200 "{{.Revision}}"; }
+        location = /operations {
+            client_max_body_size 128k;
+            client_body_buffer_size 128k;
+            set $lulei_control_key "{{.ControlKey}}";
+            content_by_lua_block { require("lulei_ops").serve() }
+        }
+        location / { return 404; }
+    }
+    server {
+        listen {{.HTTPListen}} default_server;
+        {{if .IPv6}}listen [::]:{{.HTTPPort}} default_server;{{end}}
+        server_name _;
+        {{template "acme" .}}
+        location / { return 404; }
+    }
+    {{if .HasTLS}}
+    server {
+        listen {{.TLSListen}} ssl default_server;
+        {{if .IPv6}}listen [::]:{{.TLSPort}} ssl default_server;{{end}}
+        ssl_reject_handshake on;
+    }
+    {{end}}
+
+    {{range .Sites}}
+    {{if .TLS}}
+    server {
+        listen {{$.HTTPListen}};
+        {{if $.IPv6}}listen [::]:{{$.HTTPPort}};{{end}}
+        server_name {{serverName .Domain}};
+        set $lulei_site "{{.ID}}";
+        log_by_lua_block { require("lulei_ops").measure() }
+        {{template "acme" $}}
+        location / { return 308 https://$host{{$.HTTPSuffix}}$request_uri; }
+    }
+    {{end}}
+    server {
+        {{if .TLS}}
+        listen {{$.TLSListen}} ssl;
+        {{if $.IPv6}}listen [::]:{{$.TLSPort}} ssl;{{end}}
+        ssl_certificate {{quotePath (certDir $.Root .) "fullchain.pem"}};
+        ssl_certificate_key {{quotePath (certDir $.Root .) "privkey.pem"}};
+        if ($ssl_server_name != $host) { return 421; }
+        {{else}}
+        listen {{$.HTTPListen}};
+        {{if $.IPv6}}listen [::]:{{$.HTTPPort}};{{end}}
+        {{template "acme" $}}
+        {{end}}
+        server_name {{serverName .Domain}};
+        set $lulei_site "{{.ID}}";
+        set $lulei_window "{{.Window}}";
+        set $lulei_max_requests "{{.MaxRequests}}";
+        set $lulei_ban "{{.Ban}}";
+        set $lulei_path_rules '{{jsonRules .PathRules}}';
+        {{if .TrafficLimits}}
+        set $lulei_traffic_limits '{{jsonRules .TrafficLimits}}';
+        header_filter_by_lua_block { require("lulei_ops").traffic_response() }
+        body_filter_by_lua_block { return require("lulei_ops").traffic_body() }
+        {{end}}
+        log_by_lua_block { require("lulei_ops").measure() }
+        limit_req zone=lulei_total burst=150 nodelay;
+        {{if .Connections}}limit_conn lulei_connections {{.Connections}};{{end}}
+        set $lulei_effective_rate "{{rateBytes .DownloadKiB}}";
+        limit_rate $lulei_effective_rate;
+        {{if .StaticRoot}}
+        root {{quotePath .StaticRoot}};
+        disable_symlinks on;
+        autoindex off;
+        sendfile on;
+        default_type application/octet-stream;
+        types {
+            text/html                 html htm;
+            text/css                  css;
+            text/plain                txt;
+            application/javascript    js mjs;
+            application/json          json map;
+            application/xml           xml;
+            application/wasm          wasm;
+            application/pdf           pdf;
+            application/zip           zip;
+            image/svg+xml             svg;
+            image/png                 png;
+            image/jpeg                jpg jpeg;
+            image/gif                 gif;
+            image/webp                webp;
+            image/avif                avif;
+            image/x-icon              ico;
+            font/woff                 woff;
+            font/woff2                woff2;
+            font/ttf                  ttf;
+            audio/mpeg                mp3;
+            video/mp4                 mp4;
+            video/webm                webm;
+        }
+        add_header X-Content-Type-Options nosniff always;
+        location ~ "(^|/)[.]" { return 404; }
+        location ~* "[.](php[0-9]*|phtml|phar|cgi|fcgi|asp|aspx|jsp)$" { return 404; }
+        location ~ /$ {
+            access_by_lua_file {{quotePath $.Root "guard.lua"}};
+            try_files ${uri}index.html =404;
+        }
+        location / {
+            access_by_lua_file {{quotePath $.Root "guard.lua"}};
+            try_files $uri $uri/ =404;
+        }
+        {{else}}
+        proxy_ignore_headers X-Accel-Redirect X-Accel-Limit-Rate;
+        proxy_set_header Host {{if .PreserveHost}}$host{{else}}$proxy_host{{end}};
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Forwarded "";
+        {{if https .Origin}}
+        proxy_ssl_server_name on;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;
+        proxy_ssl_trusted_certificate {{quotePath $.CAFile}};
+        {{end}}
+        location / {
+            set $lulei_buffer_for_rate 1;
+            access_by_lua_file {{quotePath $.Root "guard.lua"}};
+            proxy_pass {{.Origin}};
+        }
+        location @lulei_rate_limited {
+            proxy_buffering on;
+            proxy_max_temp_file_size 0;
+            proxy_ignore_headers X-Accel-Redirect X-Accel-Limit-Rate X-Accel-Buffering;
+            proxy_pass {{.Origin}};
+        }
+        {{if .CachePrefix}}
+        location ^~ {{.CachePrefix}} {
+            access_by_lua_file {{quotePath $.Root "guard.lua"}};
+            proxy_cache lulei_cache;
+            proxy_cache_key "{{.ID}}|$host|$proxy_host|$request_uri";
+            proxy_cache_valid 200 10m;
+            proxy_cache_bypass $skip_cache;
+            proxy_no_cache $skip_cache;
+            proxy_cache_lock on;
+            proxy_buffering on;
+            proxy_ignore_headers X-Accel-Redirect X-Accel-Limit-Rate X-Accel-Buffering;
+            add_header X-Cache-Status $upstream_cache_status always;
+            proxy_pass {{.Origin}};
+        }
+        {{end}}
+        {{end}}
+    }
+    {{end}}
+}
+
+{{define "acme"}}
+    location ^~ /.well-known/acme-challenge/ {
+        root {{quotePath .Root "acme"}};
+        try_files $uri =404;
+    }
+{{end}}

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>路垒 · {{if .CertPage}}证书{{else}}站点管理{{end}}</title>
+  <link rel="icon" href="/static/logo.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/dialog.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="bar-inner">
+      <a class="brand" href="/"><img src="/static/logo.png" alt="" width="40" height="40"><strong>路垒</strong><span>LULEI</span></a>
+      <nav aria-label="控制台">
+        <a href="/" {{if not (or .CertPage .Ops)}}aria-current="page"{{end}}>站点管理</a>
+        <a href="/certificates" {{if .CertPage}}aria-current="page"{{end}}>证书</a>
+        <a href="/security" {{if .Ops}}{{if eq .Ops.Section "security"}}aria-current="page"{{end}}{{end}}>安全事件</a>
+        <a href="/protection" {{if .Ops}}{{if eq .Ops.Section "protection"}}aria-current="page"{{end}}{{end}}>路径防护</a>
+        <a href="/traffic" {{if .Ops}}{{if eq .Ops.Section "traffic"}}aria-current="page"{{end}}{{end}}>流量预算</a>
+        <a href="/traffic/limits" {{if .Ops}}{{if eq .Ops.Section "limits"}}aria-current="page"{{end}}{{end}}>流量防刷</a>
+        <a href="/alerts" {{if .Ops}}{{if eq .Ops.Section "alerts"}}aria-current="page"{{end}}{{end}}>站外告警</a>
+      </nav>
+      <form class="signout" action="/logout" method="post">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="button" type="submit">退出登录</button>
+      </form>
+    </div>
+  </header>
+
+  <main>
+    {{if .Ops}}
+    {{template "operations" .}}
+    {{else if .CertPage}}
+    {{template "certificates" .}}
+    {{else}}
+    <div class="heading">
+      <div><h1>站点</h1><p>管理域名、源站和各站点的访问策略。</p></div>
+      <a class="button primary" href="/?new=1">＋ 添加站点</a>
+    </div>
+    {{if .Message}}<div class="notice" role="status">{{.Message}}</div>{{end}}
+      <section class="surface inventory" aria-labelledby="inventory-title">
+        <div class="section-head">
+          <h2 id="inventory-title">全部站点</h2>
+          <span class="running"><i></i>{{.Live}} 个已启用</span>
+        </div>
+        {{if .Sites}}
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">站点 / 域名</th><th scope="col">源站</th><th scope="col">状态</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
+            <tbody>
+            {{range .Sites}}
+              <tr>
+                <td><b>{{.Name}}</b><span class="mono">{{.Domain}}</span></td>
+                <td><span class="mono endpoint">{{if .StaticRoot}}{{.StaticRoot}}{{else}}{{.Origin}}{{end}}</span></td>
+                <td>{{if .Enabled}}<span class="badge live">启用</span>{{else}}<span class="badge">暂停</span>{{end}}</td>
+                <td><a class="edit" href="/?edit={{.ID}}" aria-label="编辑 {{.Name}}">编辑</a></td>
+              </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{else}}
+        <div class="empty">
+          <div class="empty-icon" aria-hidden="true"><img src="/static/logo.png" alt="" width="48" height="48"></div>
+          <strong>还没有站点</strong>
+          <p>填入域名和源站，发布你的第一个反代站点。</p>
+          <a href="/?new=1">配置站点 <span aria-hidden="true">↗</span></a>
+        </div>
+        {{end}}
+      </section>
+
+      {{if .ShowSite}}
+      <dialog class="surface editor" id="site-form" aria-labelledby="editor-title" data-return="/">
+        <div class="section-head">
+          <h2 id="editor-title">{{if .Form.ID}}编辑站点{{else}}添加站点{{end}}</h2>
+          <a class="close-dialog" href="/" aria-label="关闭站点表单">×</a>
+        </div>
+        {{if .Problem}}<div class="notice error dialog-error" role="alert">{{.Problem}}</div>{{end}}
+        <form class="form" action="/sites/save" method="post">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="id" value="{{.Form.ID}}">
+          <label>站点名称<input name="name" maxlength="80" required value="{{.Form.Name}}" placeholder="我的站点"></label>
+          <label>公开域名<input name="domain" maxlength="253" required value="{{.Form.Domain}}" placeholder="site.example.com 或 *.example.com" spellcheck="false" autocapitalize="off"></label>
+          <fieldset>
+            <legend>内容来源（二选一）</legend>
+            <label>HTTP(S) 源站<input type="url" name="origin" value="{{.Form.Origin}}" placeholder="http://127.0.0.1:3000" spellcheck="false"></label>
+            <label>静态文件目录<input name="static_root" value="{{.Form.StaticRoot}}" placeholder="/srv/www/my-site" spellcheck="false"></label>
+          </fieldset>
+          <div class="toggles">
+            <label><input name="enabled" type="checkbox" {{if .Form.Enabled}}checked{{end}}>启用站点</label>
+            <label><input name="preserve_host" type="checkbox" {{if .Form.PreserveHost}}checked{{end}}>保留访问域名回源</label>
+            <label><input name="tls" type="checkbox" {{if .Form.TLS}}checked{{end}}>启用 HTTPS</label>
+          </div>
+          <label>HTTPS 证书
+            <select name="certificate_id">
+              <option value="">使用站点目录里的证书</option>
+              {{range .Certificates}}
+              <option value="{{.ID}}" {{if eq .ID $.Form.CertificateID}}selected{{end}}>{{.Name}} · {{.Domains}}{{if .Expired}}（已过期）{{end}}</option>
+              {{end}}
+            </select>
+          </label>
+          <fieldset>
+            <legend>自动封禁</legend>
+            <div class="grid three">
+              <label>请求上限<input name="max_requests" type="number" min="10" max="100000" required value="{{.Form.MaxRequests}}"></label>
+              <label>统计窗口（秒）<input name="window" type="number" min="1" max="300" required value="{{.Form.Window}}"></label>
+              <label>封禁时长（秒）<input name="ban" type="number" min="5" max="86400" required value="{{.Form.Ban}}"></label>
+            </div>
+            <p class="hint">同一 IP 在窗口内超过上限时，本站点暂时返回 HTTP 429。</p>
+          </fieldset>
+          <details {{if or .Form.CachePrefix .Form.DownloadKiB}}open{{end}}>
+            <summary>缓存与下载限制</summary>
+            <div class="advanced">
+              <label>公开缓存路径<input name="cache_prefix" value="{{.Form.CachePrefix}}" placeholder="/assets/" spellcheck="false"></label>
+              <div class="grid">
+                <label>每 IP 并发<input name="connections" type="number" required min="0" max="1000" value="{{.Form.Connections}}"></label>
+                <label>单请求限速（KiB/s）<input name="download_kib" type="number" required min="0" max="102400" value="{{.Form.DownloadKiB}}"></label>
+              </div>
+              <p class="hint">缓存路径留空时关闭缓存。并发和限速填 0 时关闭对应限制。</p>
+            </div>
+          </details>
+          <button class="button primary publish">{{if .Form.ID}}保存更改{{else}}创建站点{{end}}</button>
+        </form>
+        {{if .Form.ID}}
+        <form class="remove" action="/sites/delete" method="post">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="id" value="{{.Form.ID}}">
+          <label><input name="confirm" type="checkbox" required>确认删除站点</label>
+          <button class="button danger">删除</button>
+        </form>
+        {{end}}
+      </dialog>
+      {{end}}
+    {{end}}
+  </main>
+</body>
+</html>

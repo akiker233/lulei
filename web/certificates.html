@@ -1,0 +1,176 @@
+{{define "certificates"}}
+<div class="heading">
+  <div><h1>证书</h1><p>申请或导入 HTTPS 证书，供域名匹配的站点共用。</p></div>
+  <div class="cert-actions">
+    <a class="button subtle" href="/certificates?new=1">导入 PEM</a>
+    <a class="button primary" href="/certificates?new=acme">＋ 自动申请</a>
+  </div>
+</div>
+{{if .Message}}<div class="notice" role="status">{{.Message}}</div>{{end}}
+<section class="surface inventory" aria-labelledby="cert-list-title">
+  <div class="section-head"><h2 id="cert-list-title">全部证书</h2></div>
+  {{if .Certificates}}
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th scope="col">名称</th><th scope="col">覆盖域名</th><th scope="col">到期时间</th><th scope="col">关联站点</th><th scope="col">操作</th></tr></thead>
+      <tbody>
+      {{range .Certificates}}
+        <tr>
+          <td><b>{{.Name}}</b><span class="mono">{{if eq .Method "manual"}}ACME 手动 DNS 验证{{else if .Method}}ACME 自动续期{{else}}手动导入{{end}}</span></td>
+          <td><span class="mono">{{.Domains}}</span></td>
+          <td class="cert-expiry">{{.Expires}}{{if .Expired}} <span class="badge">已过期</span>{{end}}</td>
+          <td>{{.Used}}</td>
+          <td><a class="edit" href="/certificates?edit={{.ID}}">管理</a></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <div class="empty">
+    <strong>还没有证书</strong>
+    <p>可自动申请 Let's Encrypt 证书，也可导入已有 PEM 证书。</p>
+  </div>
+  {{end}}
+</section>
+{{if .ACMEOrders}}
+<section class="surface ops-section" aria-labelledby="acme-tasks">
+  <div class="section-head"><h2 id="acme-tasks">自动申请与续期</h2></div>
+  <div class="table-scroll"><table>
+    <thead><tr><th>证书 / 域名</th><th>验证方式</th><th>状态</th><th>下次执行</th><th>操作</th></tr></thead>
+    <tbody>
+    {{range .ACMEOrders}}
+      <tr>
+        <td><b>{{.Name}}</b><span class="mono">{{.DomainLabel}}</span></td>
+        <td>{{if eq .Method "cloudflare"}}Cloudflare DNS-01{{else if eq .Method "manual"}}手动 DNS-01{{else}}HTTP-01{{end}}{{if .IsTest}} · 测试 CA{{end}}</td>
+        <td>
+          {{if eq .State "queued"}}待处理{{else if eq .State "running"}}处理中{{else if eq .State "ready"}}{{if eq .Method "manual"}}已签发，续期时可能需要验证{{else}}续期已启用{{end}}{{else if eq .State "dns_pending"}}等待添加 TXT{{else}}失败，等待重试{{end}}
+          {{if eq .State "dns_pending"}}
+          {{if .LastError}}<p class="hint" role="status">{{.LastError}}</p>{{end}}
+          <div class="manual-dns">
+            <p class="hint">到 DNS 服务商处添加以下全部 TXT 记录。若名称相同，为每个值分别添加一条。</p>
+            <dl class="manual-records">
+              {{range .Records}}
+              <dt class="mono">{{.Name}}</dt>
+              <dd class="mono">{{.Value}}</dd>
+              {{end}}
+            </dl>
+            <form action="/certificates/acme/confirm-dns" method="post">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="id" value="{{.ID}}">
+              <button class="button primary">已添加 TXT，开始验证</button>
+            </form>
+          </div>
+          {{end}}
+          {{if eq .State "failed"}}
+          <span class="mono">{{.LastError}}</span>
+          <details class="acme-retry">
+            <summary>手动重试</summary>
+            <form class="form" action="/certificates/acme/retry" method="post">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="id" value="{{.ID}}">
+              {{if eq .Method "cloudflare"}}
+              <label>替换 DNS Token（选填）<input type="password" name="token" maxlength="512" autocomplete="off"></label>
+              {{end}}
+              <button class="button subtle publish">重试</button>
+            </form>
+          </details>
+          {{end}}
+        </td>
+        <td class="compact">{{if eq .State "dns_pending"}}记录有效至<br>{{end}}{{.NextLabel}}</td>
+        <td><a class="edit" href="/certificates?edit={{.ID}}">管理</a></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+{{with .CertEdit}}
+<dialog class="surface editor" aria-labelledby="manage-cert-title" data-return="/certificates">
+  <div class="section-head">
+    <h2 id="manage-cert-title">管理证书</h2>
+    <a class="close-dialog" href="/certificates" aria-label="关闭证书管理">×</a>
+  </div>
+  {{if $.Problem}}<div class="notice error dialog-error" role="alert">{{$.Problem}}</div>{{end}}
+  {{if eq .State "running"}}<p class="hint">证书正在签发，完成后可编辑或删除。</p>{{else}}
+  <form class="form" action="/certificates/update" method="post" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="id" value="{{.ID}}">
+    <label>证书名称<input name="name" maxlength="80" value="{{.Name}}" required></label>
+    {{if .Method}}<p class="hint">要更换域名或验证方式，请先申请新证书，再在站点设置中切换。</p>{{else}}
+    <details>
+      <summary>更换 PEM 证书</summary>
+      <p class="hint">更换时请同时填写证书链和私钥。新证书须覆盖所有已关联站点。</p>
+      <label>新证书链<textarea name="chain" rows="5" spellcheck="false"></textarea></label>
+      <label>新私钥<textarea name="key" rows="4" spellcheck="false"></textarea></label>
+    </details>
+    {{end}}
+    <button class="button primary publish">保存修改</button>
+  </form>
+  {{end}}
+  {{if .Issued}}
+  <form class="form" action="/certificates/export" method="post">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="id" value="{{.ID}}">
+    <div class="cert-actions">
+      <button class="button subtle" name="format" value="chain">下载证书链</button>
+      <button class="button subtle" name="format" value="bundle">下载 ZIP（含私钥）</button>
+    </div>
+  </form>
+  {{end}}
+  {{if .Used}}<div class="form"><p class="hint">有 {{.Used}} 个站点使用此证书。请先为这些站点更换证书，再删除。</p></div>
+  {{else if ne .State "running"}}
+  <form class="remove" action="/certificates/delete" method="post">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="id" value="{{.ID}}">
+    <label class="acme-terms"><input type="checkbox" name="confirm" required><span>确认删除{{if .Method}}并停止相关续期任务{{end}}</span></label>
+    <button class="button danger">删除</button>
+  </form>
+  {{end}}
+</dialog>
+{{end}}
+{{if .ShowACME}}
+<dialog class="surface editor" aria-labelledby="acme-editor-title" data-return="/certificates">
+  <div class="section-head">
+    <h2 id="acme-editor-title">自动申请证书</h2>
+    <a class="close-dialog" href="/certificates" aria-label="关闭证书表单">×</a>
+  </div>
+  {{if .Problem}}<div class="notice error dialog-error" role="alert">{{.Problem}}</div>{{end}}
+  <form class="form" action="/certificates/acme" method="post" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>证书名称<input name="name" maxlength="80" value="{{.ACMEForm.Name}}" required></label>
+    <label>联系邮箱<input type="email" name="email" maxlength="254" value="{{.ACMEForm.Email}}" required></label>
+    <label>申请域名<textarea name="domains" rows="3" required spellcheck="false" placeholder="example.com&#10;*.example.com">{{.ACMEForm.Domains}}</textarea></label>
+    <label>验证方式<select name="method">
+      <option value="cloudflare" {{if eq .ACMEForm.Method "cloudflare"}}selected{{end}}>Cloudflare DNS-01（支持通配符）</option>
+      <option value="manual" {{if eq .ACMEForm.Method "manual"}}selected{{end}}>手动 DNS-01（支持通配符）</option>
+      <option value="http" {{if eq .ACMEForm.Method "http"}}selected{{end}}>HTTP-01（需在公网 80 端口访问验证路径）</option>
+    </select></label>
+    <label>Cloudflare DNS API Token<input type="password" name="token" maxlength="512" autocomplete="off"></label>
+    <p class="hint">只有 Cloudflare DNS-01 需要 Token，服务器已配置 Token 文件时可留空。手动 DNS-01 提交后会显示需要添加的 TXT 记录。</p>
+    <label class="acme-terms"><input type="checkbox" name="tos" required><span>同意 <a href="https://letsencrypt.org/repository/" target="_blank" rel="noopener noreferrer">Let's Encrypt 服务条款</a></span></label>
+    <button class="button primary publish">提交申请</button>
+  </form>
+</dialog>
+{{end}}
+{{if .ShowCert}}
+<dialog class="surface editor" aria-labelledby="cert-editor-title" data-return="/certificates">
+  <div class="section-head">
+    <h2 id="cert-editor-title">添加证书</h2>
+    <a class="close-dialog" href="/certificates" aria-label="关闭证书表单">×</a>
+  </div>
+  {{if .Problem}}<div class="notice error dialog-error" role="alert">{{.Problem}}</div>{{end}}
+  <form class="form" action="/certificates/add" method="post" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>证书名称<input name="name" maxlength="80" value="{{.CertificateName}}" required></label>
+    <label>证书链（PEM）
+      <textarea name="chain" rows="7" required spellcheck="false" placeholder="粘贴 fullchain.pem 内容"></textarea>
+    </label>
+    <label>私钥（PEM）
+      <textarea name="key" rows="6" required spellcheck="false" placeholder="粘贴 privkey.pem 内容"></textarea>
+    </label>
+    <button class="button primary publish">导入证书</button>
+  </form>
+</dialog>
+{{end}}
+{{end}}

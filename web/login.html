@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · 路垒</title>
+  <link rel="icon" href="/static/logo.png">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+  <main class="login-main">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="login-brand">
+        <img src="/static/logo.png" alt="" width="47" height="47">
+        <strong>路垒</strong>
+      </div>
+      <h1 id="login-title">管理员登录</h1>
+      <form class="login-form" action="/login" method="post">
+        <input type="hidden" name="next" value="{{.Next}}">
+        {{if .Problem}}<div class="notice error" role="alert">{{.Problem}}</div>{{end}}
+        <label>用户名
+          <input name="username" value="{{.Username}}" required autocomplete="username"
+                 autocapitalize="none" spellcheck="false" maxlength="80">
+        </label>
+        <label>密码
+          <input name="password" type="password" required autocomplete="current-password">
+        </label>
+        <button class="button primary">登录</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
