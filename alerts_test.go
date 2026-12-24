@@ -52,20 +52,22 @@ func TestWebhookBudgetDelivery(t *testing.T) {
 	if err := storeAlertSettings(ctx, db, wecomWebhook, receiver.URL); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	now := time.Date(2026, time.January, 15, 12, 0, 0, 0, time.Local)
 	cycle := budgetCycle(now, 1)
 	if _, err := db.Exec(`INSERT INTO traffic_budgets(site_id,quota,bill_day,mode,path,rate,prior,prior_cycle)
 		VALUES(0,?,1,'alert','',0,?,?)`, 500*gb, 425*gb, cycle); err != nil {
 		t.Fatal(err)
 	}
 	notifier := alerts{db: db, root: root, client: receiver.Client()}
-	if err := notifier.dispatch(ctx, now); err == nil || !strings.Contains(err.Error(), "45009") {
+	var retry alertRetries
+	if err := notifier.dispatch(ctx, now, &retry); err == nil || !strings.Contains(err.Error(), "45009") {
 		t.Fatalf("expected provider-level failure: %v", err)
 	}
-	if err := notifier.dispatch(ctx, now); err != nil {
+	now = now.Add(5 * time.Minute)
+	if err := notifier.dispatch(ctx, now, &retry); err != nil {
 		t.Fatal(err)
 	}
-	if err := notifier.dispatch(ctx, now); err != nil {
+	if err := notifier.dispatch(ctx, now, &retry); err != nil {
 		t.Fatal(err)
 	}
 	if attempts.Load() != 2 || !validMessage.Load() {
@@ -78,7 +80,7 @@ func TestWebhookBudgetDelivery(t *testing.T) {
 	if err := storeAlertSettings(ctx, db, wecomWebhook, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := notifier.dispatch(ctx, now); err != nil || attempts.Load() != 2 {
+	if err := notifier.dispatch(ctx, now, &retry); err != nil || attempts.Load() != 2 {
 		t.Fatalf("disabled webhook sent requests: %v", err)
 	}
 }
@@ -166,5 +168,35 @@ func TestAlertSettingsInPanelSettings(t *testing.T) {
 	page = request("/settings", nil, http.StatusOK).Body.String()
 	if strings.Contains(page, "发送测试消息") {
 		t.Fatal("disabled webhook still offered to send test messages")
+	}
+	sender, messages := newSMTPFixture(t, receiver.TLS.Certificates[0], "tls", false)
+	ops.alerts.smtp = sender
+	mailForm := url.Values{"csrf": {csrf[1]}, "smtp_host": {"example.com"}, "smtp_port": {"465"}, "smtp_mode": {"tls"},
+		"smtp_username": {"fixture-user"}, "smtp_password": {smtpTestPassword},
+		"smtp_from": {"sender@example.com"}, "smtp_to": {"receiver@example.com"}}
+	if got := request("/alerts/smtp/save", mailForm, http.StatusSeeOther).Header().Get("Location"); got != "/settings?saved=smtp#smtp-settings" {
+		t.Fatalf("mail setup redirected to %q", got)
+	}
+	page = request("/settings?saved=smtp", nil, http.StatusOK).Body.String()
+	if !strings.Contains(page, "邮箱推送设置已保存。") || !strings.Contains(page, "发送测试邮件") ||
+		strings.Contains(page, smtpTestPassword) {
+		t.Fatal("email settings page did not show configuration safely")
+	}
+	mailForm.Set("smtp_password", "")
+	mailForm.Set("smtp_host", "different.example.com")
+	request("/alerts/smtp/save", mailForm, http.StatusBadRequest)
+	mailForm.Set("smtp_host", "example.com")
+	request("/alerts/smtp/save", mailForm, http.StatusSeeOther)
+	if got := request("/alerts/smtp/test", mailForm, http.StatusSeeOther).Header().Get("Location"); got != "/settings?saved=smtp-test#smtp-settings" {
+		t.Fatalf("test email redirected to %q", got)
+	}
+	if len(messages) != 1 {
+		t.Fatal("the SMTP test action did not send an email")
+	}
+	mailForm.Set("action", "disable")
+	request("/alerts/smtp/save", mailForm, http.StatusSeeOther)
+	settings, err := readSMTPSettings(t.Context(), db)
+	if err != nil || settings.Password != "" || settings.Host != "" {
+		t.Fatal("disabling email did not clear the saved credential")
 	}
 }

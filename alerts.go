@@ -42,6 +42,7 @@ type alerts struct {
 	root   string
 	client *http.Client
 	wake   chan struct{}
+	smtp   smtpSender
 }
 
 func validateWebhook(kind, raw string) error {
@@ -64,7 +65,7 @@ func validateWebhook(kind, raw string) error {
 	return nil
 }
 
-var privateWebhookRanges = []netip.Prefix{
+var privateAlertRanges = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
@@ -79,12 +80,12 @@ var privateWebhookRanges = []netip.Prefix{
 	netip.MustParsePrefix("2002::/16"),
 }
 
-func webhookPublicIP(addr netip.Addr) bool {
+func alertPublicIP(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.Zone() != "" {
 		return false
 	}
-	for _, block := range privateWebhookRanges {
+	for _, block := range privateAlertRanges {
 		if block.Contains(addr) {
 			return false
 		}
@@ -92,32 +93,34 @@ func webhookPublicIP(addr netip.Addr) bool {
 	return true
 }
 
+func dialAlertDestination(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	for _, ip := range addresses {
+		if !alertPublicIP(ip) {
+			return nil, errors.New("告警服务器解析到了非公网地址")
+		}
+	}
+	dialer := net.Dialer{Timeout: 4 * time.Second}
+	for _, ip := range addresses {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+	}
+	return nil, errors.New("无法连接告警服务器")
+}
+
 func webhookClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	dialer := net.Dialer{Timeout: 4 * time.Second}
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return nil, err
-		}
-		for _, ip := range addresses {
-			if !webhookPublicIP(ip) {
-				return nil, errors.New("Webhook 解析到了非公网地址")
-			}
-		}
-		for _, ip := range addresses {
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if err == nil {
-				return conn, nil
-			}
-		}
-		return nil, errors.New("无法连接 Webhook")
-	}
+	transport.DialContext = dialAlertDestination
 	return &http.Client{Timeout: 6 * time.Second, Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
@@ -147,7 +150,7 @@ func storeAlertSettings(ctx context.Context, db *sql.DB, kind, endpoint string) 
 	if changes, err := result.RowsAffected(); err != nil {
 		return err
 	} else if changes != 0 {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM alert_deliveries"); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM alert_deliveries WHERE key NOT LIKE ?", smtpDeliveryPrefix+"%"); err != nil {
 			return err
 		}
 	}
@@ -211,48 +214,70 @@ func (a *alerts) recordStatus(ctx context.Context, s alertSettings, status strin
 func (a *alerts) run(ctx context.Context) {
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
+	var retry alertRetries
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-a.wake:
+			retry = alertRetries{}
 		case <-timer.C:
 		}
-		delay := time.Minute
-		if err := a.dispatch(ctx, time.Now()); err != nil && ctx.Err() == nil {
+		if err := a.dispatch(ctx, time.Now(), &retry); err != nil && ctx.Err() == nil {
 			log.Printf("路垒告警: %v", err)
-			delay = 5 * time.Minute
 		}
-		timer.Reset(delay)
+		timer.Reset(time.Minute)
 	}
 }
 
-func (a *alerts) dispatch(ctx context.Context, now time.Time) error {
-	s, err := readAlerts(ctx, a.db)
-	if err != nil || s.URL == "" {
-		return err
+type alertRetries struct {
+	webhook, smtp time.Time
+}
+
+func (a *alerts) dispatch(ctx context.Context, now time.Time, retry *alertRetries) error {
+	webhook, webhookErr := readAlerts(ctx, a.db)
+	email, smtpErr := readSMTPSettings(ctx, a.db)
+	sendWebhook := webhookErr == nil && webhook.URL != "" && !now.Before(retry.webhook)
+	sendSMTP := smtpErr == nil && email.Host != "" && !now.Before(retry.smtp)
+	if !sendWebhook && !sendSMTP {
+		return errors.Join(webhookErr, smtpErr)
 	}
 	items, err := a.pending(ctx, now)
 	if err != nil {
-		return err
+		return errors.Join(webhookErr, smtpErr, err)
 	}
+	if sendWebhook {
+		webhookErr = a.deliverAlerts(ctx, items, "", func(message alertMessage, key string) error {
+			return a.deliverWebhook(ctx, webhook, message, key, now)
+		})
+		if webhookErr != nil {
+			retry.webhook = now.Add(5 * time.Minute)
+		}
+	}
+	if sendSMTP {
+		smtpErr = a.deliverAlerts(ctx, items, smtpDeliveryPrefix, func(message alertMessage, key string) error {
+			return a.deliverSMTP(ctx, email, message, key, now)
+		})
+		if smtpErr != nil {
+			retry.smtp = now.Add(5 * time.Minute)
+		}
+	}
+	_, err = a.db.ExecContext(ctx, "DELETE FROM alert_deliveries WHERE sent<?", now.AddDate(0, 0, -120).Unix())
+	return errors.Join(webhookErr, smtpErr, err)
+}
+
+func (a *alerts) deliverAlerts(ctx context.Context, items []alertMessage, prefix string, deliver func(alertMessage, string) error) error {
 	sent := 0
 	for _, m := range items {
+		key := prefix + m.ID
 		var delivered bool
-		if err := a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM alert_deliveries WHERE key=?)", m.ID).Scan(&delivered); err != nil {
+		if err := a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM alert_deliveries WHERE key=?)", key).Scan(&delivered); err != nil {
 			return err
 		}
 		if delivered {
 			continue
 		}
-		if err := a.send(ctx, s, m); err != nil {
-			return errors.Join(err, a.recordStatus(ctx, s, err.Error()))
-		}
-		if _, err := a.db.ExecContext(ctx, `INSERT OR IGNORE INTO alert_deliveries(key,sent)
-			SELECT ?,? WHERE EXISTS(SELECT 1 FROM alert_settings WHERE id=1 AND kind=? AND url=?)`, m.ID, now.Unix(), s.Kind, s.URL); err != nil {
-			return err
-		}
-		if err := a.recordStatus(ctx, s, "告警已送达"); err != nil {
+		if err := deliver(m, key); err != nil {
 			return err
 		}
 		sent++
@@ -260,8 +285,18 @@ func (a *alerts) dispatch(ctx context.Context, now time.Time) error {
 			break
 		}
 	}
-	_, err = a.db.ExecContext(ctx, "DELETE FROM alert_deliveries WHERE sent<?", now.AddDate(0, 0, -120).Unix())
-	return err
+	return nil
+}
+
+func (a *alerts) deliverWebhook(ctx context.Context, s alertSettings, m alertMessage, key string, now time.Time) error {
+	if err := a.send(ctx, s, m); err != nil {
+		return errors.Join(err, a.recordStatus(ctx, s, err.Error()))
+	}
+	if _, err := a.db.ExecContext(ctx, `INSERT OR IGNORE INTO alert_deliveries(key,sent)
+		SELECT ?,? WHERE EXISTS(SELECT 1 FROM alert_settings WHERE id=1 AND kind=? AND url=?)`, key, now.Unix(), s.Kind, s.URL); err != nil {
+		return err
+	}
+	return a.recordStatus(ctx, s, "告警已送达")
 }
 
 func (a *alerts) pending(ctx context.Context, now time.Time) ([]alertMessage, error) {

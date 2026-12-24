@@ -3,7 +3,8 @@
   <div class="section-head"><h2>站外告警</h2></div>
   <form class="form ops-form" method="post" action="/alerts/save">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <p class="hint">通过 Webhook 接收流量预算、证书到期、签发失败和手动 DNS 验证提醒。</p>
+    <p class="hint">接收流量预算、证书到期、签发失败和手动 DNS 验证提醒。</p>
+    <h3>Webhook</h3>
     {{if .Settings.Alert.Notice}}<p class="notice" role="status">{{.Settings.Alert.Notice}}</p>{{end}}
     <label>接收方式<select name="kind">
       <option value="wecom" {{if eq .Settings.Alert.Kind "wecom"}}selected{{end}}>企业微信群机器人</option>
@@ -17,6 +18,36 @@
       {{if .Settings.Alert.Enabled}}
       <button class="button subtle" formaction="/alerts/test">发送测试消息</button>
       <button class="button danger" name="action" value="disable">停用告警</button>
+      {{end}}
+    </div>
+  </form>
+  <form class="form ops-form settings-divider" id="smtp-settings" method="post" action="/alerts/smtp/save">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <h3>邮箱推送 {{if .Settings.SMTP.Host}}<span class="badge live">已启用</span>{{end}}</h3>
+    {{if .Settings.SMTP.Notice}}<p class="notice" role="status">{{.Settings.SMTP.Notice}}</p>{{end}}
+    <label>SMTP 服务器<input name="smtp_host" value="{{.Settings.SMTP.Host}}" placeholder="smtp.example.com" maxlength="253" required spellcheck="false" autocapitalize="off"></label>
+    <div class="grid">
+      <label>端口<input name="smtp_port" type="number" value="{{.Settings.SMTP.Port}}" min="1" max="65535" required></label>
+      <label>加密方式<select name="smtp_mode">
+        <option value="tls" {{if eq .Settings.SMTP.Mode "tls"}}selected{{end}}>TLS（常用端口 465）</option>
+        <option value="starttls" {{if eq .Settings.SMTP.Mode "starttls"}}selected{{end}}>STARTTLS（常用端口 587）</option>
+      </select></label>
+    </div>
+    <div class="grid">
+      <label>SMTP 登录账号<input name="smtp_username" value="{{.Settings.SMTP.Username}}" maxlength="254" required spellcheck="false" autocapitalize="off"></label>
+      <label>SMTP 授权码或密码<input name="smtp_password" type="password" maxlength="512" autocomplete="new-password"
+        {{if .Settings.SMTP.Host}}placeholder="留空沿用已保存的授权码"{{else}}required{{end}}></label>
+    </div>
+    <div class="grid">
+      <label>发件人邮箱<input name="smtp_from" type="email" value="{{.Settings.SMTP.From}}" maxlength="254" required></label>
+      <label>收件人邮箱<input name="smtp_to" type="email" value="{{.Settings.SMTP.To}}" maxlength="254" required></label>
+    </div>
+    {{if .Settings.SMTP.Status}}<p class="hint">最近发送 · {{.Settings.SMTP.Status}} · {{panelUnix .Settings.SMTP.Checked .Location "2006-01-02 15:04:05 UTC-07:00"}}</p>{{end}}
+    <div class="form-actions">
+      <button class="button primary">保存邮箱设置</button>
+      {{if .Settings.SMTP.Host}}
+      <button class="button subtle" formaction="/alerts/smtp/test" formnovalidate>发送测试邮件</button>
+      <button class="button danger" name="action" value="disable" formnovalidate>停用邮箱推送</button>
       {{end}}
     </div>
   </form>

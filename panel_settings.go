@@ -34,6 +34,7 @@ type panelSettingsView struct {
 	Schedule          renewalSettings
 	DNS               panelDNSView
 	Alert             panelAlertView
+	SMTP              panelSMTPView
 }
 
 type queryRower interface {
@@ -150,9 +151,16 @@ func (p *panel) renderSettings(w http.ResponseWriter, r *http.Request, status in
 		http.Error(w, "无法读取告警配置", http.StatusInternalServerError)
 		return
 	}
+	email, err := readSMTPSettings(r.Context(), p.db)
+	if err != nil {
+		http.Error(w, "无法读取邮箱推送设置", http.StatusInternalServerError)
+		return
+	}
 	view := &panelSettingsView{Selection: selection, Active: p.runtime.active, Username: p.username,
 		HTTPS: p.runtime.https, Pending: selection != p.runtime.active,
-		Alert: panelAlertView{Kind: alert.Kind, Status: alert.Status, Checked: alert.Checked, Enabled: alert.URL != ""}}
+		Alert: panelAlertView{Kind: alert.Kind, Status: alert.Status, Checked: alert.Checked, Enabled: alert.URL != ""},
+		SMTP: panelSMTPView{Host: email.Host, Port: email.Port, Mode: email.Mode, Username: email.Username,
+			From: email.From, To: email.To, Status: email.Status, Checked: email.Checked}}
 	if input != nil {
 		view.Selection = *input
 	}
@@ -168,6 +176,10 @@ func (p *panel) renderSettings(w http.ResponseWriter, r *http.Request, status in
 		view.Alert.Notice = "告警设置已保存。"
 	case "alert-test":
 		view.Alert.Notice = "测试消息已送达。"
+	case "smtp":
+		view.SMTP.Notice = "邮箱推送设置已保存。"
+	case "smtp-test":
+		view.SMTP.Notice = "测试邮件已提交，请检查收件箱。"
 	}
 	p.render(w, r, status, data)
 }

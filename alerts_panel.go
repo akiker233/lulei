@@ -35,13 +35,17 @@ func (p *panel) saveAlerts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无法保存告警配置", http.StatusInternalServerError)
 		return
 	}
+	p.notifyAlerts()
+	http.Redirect(w, r, "/settings?saved=alerts#alert-settings", http.StatusSeeOther)
+}
+
+func (p *panel) notifyAlerts() {
 	if p.ops != nil && p.ops.alerts != nil {
 		select {
 		case p.ops.alerts.wake <- struct{}{}:
 		default:
 		}
 	}
-	http.Redirect(w, r, "/settings?saved=alerts#alert-settings", http.StatusSeeOther)
 }
 
 func (p *panel) testAlert(w http.ResponseWriter, r *http.Request) {

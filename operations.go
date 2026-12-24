@@ -54,6 +54,11 @@ func migrateOperations(tx *sql.Tx) error {
 		CREATE TABLE IF NOT EXISTS alert_deliveries (
 			key TEXT PRIMARY KEY, sent INTEGER NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS alert_smtp (
+			id INTEGER PRIMARY KEY CHECK(id=1), host TEXT NOT NULL, port INTEGER NOT NULL, mode TEXT NOT NULL,
+			username TEXT NOT NULL, password TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+			status TEXT NOT NULL, checked INTEGER NOT NULL, revision INTEGER NOT NULL
+		);
 	`)
 	return err
 }

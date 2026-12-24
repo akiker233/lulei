@@ -101,6 +101,8 @@ func newPanel(db *sql.DB, edge *edge, password string, config *panelRuntime, ops
 	mux.Handle("GET /alerts", http.RedirectHandler(alertSettingsPath, http.StatusSeeOther))
 	mux.HandleFunc("POST /alerts/save", p.saveAlerts)
 	mux.HandleFunc("POST /alerts/test", p.testAlert)
+	mux.HandleFunc("POST /alerts/smtp/save", p.saveSMTP)
+	mux.HandleFunc("POST /alerts/smtp/test", p.testSMTP)
 	mux.HandleFunc("GET /settings", p.settingsPage)
 	mux.HandleFunc("POST /settings/tls", p.savePanelTLS)
 	mux.HandleFunc("POST /settings/dns", p.saveDNSSettings)
