@@ -33,6 +33,7 @@ type panelSettingsView struct {
 	HTTPS, Pending    bool
 	Schedule          renewalSettings
 	DNS               panelDNSView
+	Alert             panelAlertView
 }
 
 type queryRower interface {
@@ -144,8 +145,14 @@ func (p *panel) renderSettings(w http.ResponseWriter, r *http.Request, status in
 	if selection.CertificateID == "" {
 		selection.Host = p.runtime.fallbackHost
 	}
+	alert, err := readAlerts(r.Context(), p.db)
+	if err != nil {
+		http.Error(w, "无法读取告警配置", http.StatusInternalServerError)
+		return
+	}
 	view := &panelSettingsView{Selection: selection, Active: p.runtime.active, Username: p.username,
-		HTTPS: p.runtime.https, Pending: selection != p.runtime.active}
+		HTTPS: p.runtime.https, Pending: selection != p.runtime.active,
+		Alert: panelAlertView{Kind: alert.Kind, Status: alert.Status, Checked: alert.Checked, Enabled: alert.URL != ""}}
 	if input != nil {
 		view.Selection = *input
 	}
@@ -157,6 +164,10 @@ func (p *panel) renderSettings(w http.ResponseWriter, r *http.Request, status in
 		data.Message = "DNS 服务商设置已保存。"
 	case "renewal":
 		data.Message = "续期和时区设置已保存。"
+	case "alerts":
+		view.Alert.Notice = "告警设置已保存。"
+	case "alert-test":
+		view.Alert.Notice = "测试消息已送达。"
 	}
 	p.render(w, r, status, data)
 }

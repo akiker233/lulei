@@ -1,5 +1,5 @@
 {{define "settings"}}
-<div class="heading"><div><h1>设置</h1><p>管理路垒后台的登录信息和 HTTPS 证书。</p></div></div>
+<div class="heading"><div><h1>设置</h1></div></div>
 {{if .Message}}<div class="notice" role="status">{{.Message}}</div>{{end}}
 {{if .Problem}}<div class="notice error" role="alert">{{.Problem}}</div>{{end}}
 <section class="surface">
@@ -72,6 +72,7 @@
     <button class="button primary publish">保存续期与时区</button>
   </form>
 </section>
+{{template "alert-settings" .}}
 <section class="surface ops-section">
   <div class="section-head"><h2>管理员</h2></div>
   <div class="form">

@@ -19,7 +19,6 @@
         <a href="/protection" {{if .Ops}}{{if eq .Ops.Section "protection"}}aria-current="page"{{end}}{{end}}>路径防护</a>
         <a href="/traffic" {{if .Ops}}{{if eq .Ops.Section "traffic"}}aria-current="page"{{end}}{{end}}>流量预算</a>
         <a href="/traffic/limits" {{if .Ops}}{{if eq .Ops.Section "limits"}}aria-current="page"{{end}}{{end}}>流量防刷</a>
-        <a href="/alerts" {{if .Ops}}{{if eq .Ops.Section "alerts"}}aria-current="page"{{end}}{{end}}>站外告警</a>
         <a href="/settings" {{if .Settings}}aria-current="page"{{end}}>设置</a>
       </nav>
       <form class="signout" action="/logout" method="post">

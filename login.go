@@ -62,6 +62,8 @@ func panelDestination(next string) string {
 	switch next {
 	case "certificates", "settings":
 		return "/" + next
+	case "alerts":
+		return alertSettingsPath
 	}
 	return "/"
 }

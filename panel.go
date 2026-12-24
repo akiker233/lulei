@@ -98,7 +98,7 @@ func newPanel(db *sql.DB, edge *edge, password string, config *panelRuntime, ops
 	mux.HandleFunc("GET /traffic/limits", p.trafficLimitsPage)
 	mux.HandleFunc("POST /traffic/limits/save", p.saveTrafficLimit)
 	mux.HandleFunc("POST /traffic/limits/delete", p.deleteTrafficLimit)
-	mux.HandleFunc("GET /alerts", p.alertsPage)
+	mux.Handle("GET /alerts", http.RedirectHandler(alertSettingsPath, http.StatusSeeOther))
 	mux.HandleFunc("POST /alerts/save", p.saveAlerts)
 	mux.HandleFunc("POST /alerts/test", p.testAlert)
 	mux.HandleFunc("GET /settings", p.settingsPage)
@@ -137,6 +137,8 @@ func newPanel(db *sql.DB, edge *edge, password string, config *panelRuntime, ops
 					destination += "?next=certificates"
 				} else if r.URL.Path == "/settings" {
 					destination += "?next=settings"
+				} else if r.URL.Path == "/alerts" {
+					destination += "?next=alerts"
 				}
 				http.Redirect(w, r, destination, http.StatusSeeOther)
 			} else {

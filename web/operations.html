@@ -96,8 +96,6 @@
 {{end}}
 {{else if eq .Ops.Section "limits"}}
 {{template "traffic-limits" .}}
-{{else if eq .Ops.Section "alerts"}}
-{{template "alerts" .}}
 {{else}}
 <div class="heading"><div><h1>流量预算</h1><p>本期从 {{.Ops.Cycle}} 起。全机统计公网网卡的双向用量，单站统计 HTTP 请求与响应的估算量。</p></div></div>
 {{if .Ops.Notice}}<div class="notice" role="status">{{.Ops.Notice}}</div>{{end}}

@@ -1,21 +1,20 @@
-{{define "alerts"}}
-<div class="heading"><div><h1>站外告警</h1><p>接收流量预算、证书到期、签发失败和手动 DNS 验证提醒。</p></div></div>
-{{if .Ops.Notice}}<div class="notice" role="status">{{.Ops.Notice}}</div>{{end}}
-{{if .Ops.Problem}}<div class="notice error" role="alert">{{.Ops.Problem}}</div>{{end}}
-<section class="surface">
-  <div class="section-head"><h2>Webhook</h2></div>
+{{define "alert-settings"}}
+<section class="surface ops-section" id="alert-settings">
+  <div class="section-head"><h2>站外告警</h2></div>
   <form class="form ops-form" method="post" action="/alerts/save">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p class="hint">通过 Webhook 接收流量预算、证书到期、签发失败和手动 DNS 验证提醒。</p>
+    {{if .Settings.Alert.Notice}}<p class="notice" role="status">{{.Settings.Alert.Notice}}</p>{{end}}
     <label>接收方式<select name="kind">
-      <option value="wecom" {{if eq .Ops.Alert.Kind "wecom"}}selected{{end}}>企业微信群机器人</option>
-      <option value="json" {{if eq .Ops.Alert.Kind "json"}}selected{{end}}>通用 JSON Webhook</option>
+      <option value="wecom" {{if eq .Settings.Alert.Kind "wecom"}}selected{{end}}>企业微信群机器人</option>
+      <option value="json" {{if eq .Settings.Alert.Kind "json"}}selected{{end}}>通用 JSON Webhook</option>
     </select></label>
     <label>Webhook 地址<input name="url" type="password" maxlength="2048" autocomplete="off"
-      placeholder="{{if .Ops.AlertEnabled}}已保存，留空沿用{{else}}https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…{{end}}"></label>
-    {{if .Ops.Alert.Status}}<p class="hint">最近发送 · {{.Ops.Alert.Status}} · {{panelUnix .Ops.AlertTime .Location "2006-01-02 15:04:05 UTC-07:00"}}</p>{{end}}
+      placeholder="{{if .Settings.Alert.Enabled}}已保存，留空沿用{{else}}https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…{{end}}"></label>
+    {{if .Settings.Alert.Status}}<p class="hint">最近发送 · {{.Settings.Alert.Status}} · {{panelUnix .Settings.Alert.Checked .Location "2006-01-02 15:04:05 UTC-07:00"}}</p>{{end}}
     <div class="form-actions">
       <button class="button primary">保存设置</button>
-      {{if .Ops.AlertEnabled}}
+      {{if .Settings.Alert.Enabled}}
       <button class="button subtle" formaction="/alerts/test">发送测试消息</button>
       <button class="button danger" name="action" value="disable">停用告警</button>
       {{end}}

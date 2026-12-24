@@ -23,9 +23,6 @@ type operationsView struct {
 	Budgets                  map[int64]trafficBudget
 	Limits                   []trafficLimit
 	Limit                    trafficLimit
-	Alert                    alertSettings
-	AlertEnabled             bool
-	AlertTime                int64
 }
 
 func requestedSite(r *http.Request) int64 {

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -78,5 +80,91 @@ func TestWebhookBudgetDelivery(t *testing.T) {
 	}
 	if err := notifier.dispatch(ctx, now); err != nil || attempts.Load() != 2 {
 		t.Fatalf("disabled webhook sent requests: %v", err)
+	}
+}
+
+func TestAlertSettingsInPanelSettings(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "sites.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Lulei-Event") != "test" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte("{\"errcode\":0}"))
+	}))
+	defer receiver.Close()
+	ops := &operations{alerts: &alerts{db: db, client: receiver.Client()}}
+	panel := newPanel(db, nil, "fixture-password", &panelRuntime{username: "tester"}, ops, nil)
+	var session *http.Cookie
+	request := func(path string, form url.Values, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		method := http.MethodGet
+		if form != nil {
+			method = http.MethodPost
+		}
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(form.Encode()))
+		if form != nil {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		if session != nil {
+			r.AddCookie(session)
+		}
+		rec := httptest.NewRecorder()
+		panel.ServeHTTP(rec, r)
+		if rec.Code != status {
+			t.Fatalf("%s %s returned %d, want %d", method, path, rec.Code, status)
+		}
+		return rec
+	}
+	if got := request("/alerts", nil, http.StatusSeeOther).Header().Get("Location"); got != "/login?next=alerts" {
+		t.Fatalf("logged-out bookmark went to %q", got)
+	}
+	login := request("/login", url.Values{"username": {"tester"}, "password": {"fixture-password"}, "next": {"alerts"}}, http.StatusSeeOther)
+	if login.Header().Get("Location") != alertSettingsPath || len(login.Result().Cookies()) != 1 {
+		t.Fatal("login did not return to the alert settings")
+	}
+	session = login.Result().Cookies()[0]
+	if request("/alerts", nil, http.StatusSeeOther).Header().Get("Location") != alertSettingsPath {
+		t.Fatal("old alert URL did not redirect to settings")
+	}
+	page := request("/settings", nil, http.StatusOK).Body.String()
+	csrf := regexp.MustCompile("name=\"csrf\" value=\"([^\"]+)\"").FindStringSubmatch(page)
+	if len(csrf) != 2 || !strings.Contains(page, "id=\"alert-settings\"") {
+		t.Fatal("settings page did not include the alert form")
+	}
+	form := url.Values{"csrf": {csrf[1]}, "kind": {"wecom"}}
+	request("/alerts/save", form, http.StatusBadRequest)
+	const endpoint = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=private-test-token"
+	form.Set("url", endpoint)
+	saved := request("/alerts/save", form, http.StatusSeeOther)
+	if got := saved.Header().Get("Location"); got != "/settings?saved=alerts#alert-settings" {
+		t.Fatalf("save redirected to %q", got)
+	}
+	page = request("/settings?saved=alerts", nil, http.StatusOK).Body.String()
+	if !strings.Contains(page, "告警设置已保存。") || !strings.Contains(page, "已保存，留空沿用") ||
+		strings.Contains(page, "private-test-token") {
+		t.Fatal("saved Webhook status or credential masking was incorrect")
+	}
+	// Use a local HTTPS receiver to exercise the test button without contacting WeCom.
+	if err := storeAlertSettings(t.Context(), db, wecomWebhook, receiver.URL); err != nil {
+		t.Fatal(err)
+	}
+	tested := request("/alerts/test", form, http.StatusSeeOther)
+	if got := tested.Header().Get("Location"); got != "/settings?saved=alert-test#alert-settings" {
+		t.Fatalf("test message redirected to %q", got)
+	}
+	page = request("/settings?saved=alert-test", nil, http.StatusOK).Body.String()
+	if !strings.Contains(page, "测试消息已送达。") || !strings.Contains(page, "最近发送") {
+		t.Fatal("test result was not shown on the settings page")
+	}
+	form.Set("action", "disable")
+	request("/alerts/save", form, http.StatusSeeOther)
+	page = request("/settings", nil, http.StatusOK).Body.String()
+	if strings.Contains(page, "发送测试消息") {
+		t.Fatal("disabled webhook still offered to send test messages")
 	}
 }

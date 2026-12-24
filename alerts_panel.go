@@ -5,26 +5,12 @@ import (
 	"strings"
 )
 
-func (p *panel) alertsPage(w http.ResponseWriter, r *http.Request) {
-	p.renderAlerts(w, r, http.StatusOK, "")
-}
+const alertSettingsPath = "/settings#alert-settings"
 
-func (p *panel) renderAlerts(w http.ResponseWriter, r *http.Request, code int, problem string) {
-	s, err := readAlerts(r.Context(), p.db)
-	if err != nil {
-		http.Error(w, "无法读取告警配置", http.StatusInternalServerError)
-		return
-	}
-	view := &operationsView{Section: "alerts", Problem: problem, AlertEnabled: s.URL != "",
-		Alert: alertSettings{Kind: s.Kind, Status: s.Status}}
-	view.AlertTime = s.Checked
-	switch r.URL.Query().Get("result") {
-	case "saved":
-		view.Notice = "告警设置已保存。"
-	case "tested":
-		view.Notice = "测试消息已送达。"
-	}
-	p.render(w, r, code, page{Ops: view})
+type panelAlertView struct {
+	Kind, Status, Notice string
+	Checked              int64
+	Enabled              bool
 }
 
 func (p *panel) saveAlerts(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +27,7 @@ func (p *panel) saveAlerts(w http.ResponseWriter, r *http.Request) {
 			endpoint = s.URL
 		}
 		if err := validateWebhook(kind, endpoint); err != nil {
-			p.renderAlerts(w, r, http.StatusBadRequest, err.Error())
+			p.renderSettings(w, r, http.StatusBadRequest, nil, err.Error())
 			return
 		}
 	}
@@ -55,25 +41,25 @@ func (p *panel) saveAlerts(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
-	http.Redirect(w, r, "/alerts?result=saved", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings?saved=alerts#alert-settings", http.StatusSeeOther)
 }
 
 func (p *panel) testAlert(w http.ResponseWriter, r *http.Request) {
 	s, err := readAlerts(r.Context(), p.db)
 	if err != nil || s.URL == "" || p.ops == nil || p.ops.alerts == nil {
-		p.renderAlerts(w, r, http.StatusBadRequest, "请先保存 Webhook 地址。")
+		p.renderSettings(w, r, http.StatusBadRequest, nil, "请先保存 Webhook 地址。")
 		return
 	}
 	a := p.ops.alerts
 	m := alertMessage{Event: "test", Title: "告警测试", Message: "路垒已成功连接当前 Webhook。"}
 	if err = a.send(r.Context(), s, m); err != nil {
 		_ = a.recordStatus(r.Context(), s, err.Error())
-		p.renderAlerts(w, r, http.StatusBadGateway, err.Error())
+		p.renderSettings(w, r, http.StatusBadGateway, nil, err.Error())
 		return
 	}
 	if err := a.recordStatus(r.Context(), s, "测试消息已送达"); err != nil {
 		http.Error(w, "测试消息已送达，无法保存状态", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/alerts?result=tested", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings?saved=alert-test#alert-settings", http.StatusSeeOther)
 }
